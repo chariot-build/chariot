@@ -67,7 +67,7 @@ function Local(path)
 end
 
 --- Define a source and return a reference to it.
---- @param tbl { name: string, base: ArchiveSource|GitSource, patches?: string[], prepare?: string, dependencies?: Dependency[], env?: table<string, string | number> }
+--- @param tbl { name: string, base: SourceBase, patches?: string[], prepare?: string, dependencies?: Dependency[], env?: table<string, string | number> }
 --- @return SourceRef
 function Source(tbl)
     local name = tbl["name"]
