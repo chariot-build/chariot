@@ -115,17 +115,15 @@ pub fn force_rm(path: impl AsRef<Path>) -> Result<(), FileSystemError> {
         source: err,
     })?;
 
-    if !meta.is_symlink() {
-        let expected_perms = PermissionsExt::from_mode(S_IRWXU | S_IRWXG | S_IRWXO);
-        if meta.permissions() != expected_perms {
-            set_permissions(&path, expected_perms).map_err(|err| FileSystemError::SetPermissions {
+    if meta.is_dir() {
+        let expected_mode = S_IRWXU | S_IRWXG | S_IRWXO;
+        if meta.permissions().mode() & 0o7777 != expected_mode {
+            set_permissions(&path, PermissionsExt::from_mode(expected_mode)).map_err(|err| FileSystemError::SetPermissions {
                 path: path.as_ref().to_path_buf(),
                 source: err,
             })?;
         }
-    }
 
-    if meta.is_dir() {
         force_rm_contents(&path, None)?;
         remove_dir(&path).map_err(|err| FileSystemError::RemoveDirectory {
             path: path.as_ref().to_path_buf(),
