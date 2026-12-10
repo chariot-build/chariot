@@ -10,7 +10,7 @@ use std::{
 use chariot_runtime::{Mount, MountKind, Overlay, OverlayUpperDirectory, RuntimeError, runtime_execute};
 use chariot_util::{
     fs::{FileSystemError, MergeDirectoryError, force_rm, force_rm_contents, join_soft, make_path, merge_directory},
-    lock::{DirLock, LockShared, block_attempted},
+    lock::{DirLock, LockShared, would_block},
 };
 use reqwest::blocking::Client;
 use sha2::{Digest, Sha256};
@@ -492,7 +492,7 @@ impl RootFS {
             let path = self.sub_path(RootFSPath::PackageSet(pkgset.id));
 
             let _lock = match DirLock::exclusive_noblock(&path) {
-                result if block_attempted(&result) => {
+                result if would_block(&result) => {
                     pkgsets_in_use += 1;
                     continue;
                 }

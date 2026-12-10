@@ -7,7 +7,7 @@ use std::{
 use chariot_util::{
     current_time,
     fs::{FileSystemError, dir_entries, force_rm, make_path},
-    lock::{DirLock, LockExclusive, block_attempted},
+    lock::{DirLock, LockExclusive, would_block},
 };
 
 pub struct WorkDirectoryParent {
@@ -35,7 +35,7 @@ impl WorkDirectoryParent {
         for entry in dir_entries(&self.path)? {
             let _lock = match DirLock::exclusive_noblock(entry.path()) {
                 Err(FileSystemError::Open { source, .. }) if source.kind() == ErrorKind::NotFound => continue,
-                result if block_attempted(&result) => continue,
+                result if would_block(&result) => continue,
                 result => result,
             }?;
 
@@ -60,7 +60,7 @@ impl WorkDirectory {
 
             let lock = match DirLock::exclusive_noblock(&path) {
                 Err(FileSystemError::Open { source, .. }) if source.kind() == ErrorKind::NotFound => continue,
-                result if block_attempted(&result) => continue,
+                result if would_block(&result) => continue,
                 result => result,
             }?;
 

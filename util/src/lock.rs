@@ -131,7 +131,7 @@ impl<LockType> DirLock<LockType> {
     }
 }
 
-pub fn block_attempted<T>(result: &Result<DirLock<T>, FileSystemError>) -> bool {
+pub fn would_block<T>(result: &Result<DirLock<T>, FileSystemError>) -> bool {
     matches!(
         result,
         Err(FileSystemError::FileLock(FileLockError {

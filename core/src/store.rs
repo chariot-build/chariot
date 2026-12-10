@@ -8,7 +8,7 @@ use std::{
 
 use chariot_util::{
     fs::{FileSystemError, dir_entries, force_rm, make_path},
-    lock::{DirLock, LockShared, block_attempted},
+    lock::{DirLock, LockShared, would_block},
 };
 
 use crate::workdir::WorkDirectory;
@@ -42,7 +42,7 @@ impl Store {
             }
 
             let _lock = match DirLock::exclusive_noblock(entry.path()) {
-                result if block_attempted(&result) => continue,
+                result if would_block(&result) => continue,
                 result => result,
             }?;
 

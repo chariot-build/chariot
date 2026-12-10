@@ -7,7 +7,7 @@ use std::{
 use chariot_core::graph::TaskKind;
 use chariot_util::{
     fs::{FileSystemError, dir_entries, force_rm, force_rm_contents, make_path},
-    lock::{DirLock, LockExclusive, block_attempted},
+    lock::{DirLock, LockExclusive, would_block},
 };
 
 pub struct TaskLog {
@@ -21,7 +21,7 @@ impl TaskLog {
         make_path(&path)?;
 
         let lock = match DirLock::exclusive_noblock(&path) {
-            result if block_attempted(&result) => return Ok(None),
+            result if would_block(&result) => return Ok(None),
             result => result,
         }?;
 
@@ -56,7 +56,7 @@ pub fn prune_logs(logs_path: impl AsRef<Path>, exclude: &HashSet<(String, u128)>
         }
 
         let _lock = match DirLock::exclusive_noblock(entry.path()) {
-            result if block_attempted(&result) => continue,
+            result if would_block(&result) => continue,
             result => result,
         }?;
 
