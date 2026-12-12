@@ -5,7 +5,7 @@ use std::{
         DirEntry, File, Metadata, copy, create_dir_all, exists, hard_link, metadata, read_dir, remove_dir, remove_file, rename, set_permissions,
         symlink_metadata,
     },
-    io::{self, BufReader, ErrorKind, Read},
+    io::{self, BufReader, ErrorKind, Read, Write},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
@@ -267,52 +267,64 @@ fn files_identical(path_a: impl AsRef<Path>, path_b: impl AsRef<Path>) -> Result
     }
 }
 
-pub fn deduplicate(path_to: impl AsRef<Path>, path_from: impl AsRef<Path>) -> Result<(), FileSystemError> {
-    for entry in dir_entries(&path_to)? {
-        let path_to = path_to.as_ref().join(entry.file_name());
-        let path_from = path_from.as_ref().join(entry.file_name());
+pub fn deduplicate(src: impl AsRef<Path>, dest: impl AsRef<Path>, tmp_path: impl AsRef<Path>) -> Result<(), FileSystemError> {
+    for entry in dir_entries(&src)? {
+        let path_src = src.as_ref().join(entry.file_name());
+        let path_dest = dest.as_ref().join(entry.file_name());
 
-        let meta_to = entry.metadata().map_err(|err| FileSystemError::Metadata {
+        let meta_src = entry.metadata().map_err(|err| FileSystemError::Metadata {
             path: entry.path(),
             source: err,
         })?;
 
-        if meta_to.is_dir() {
-            deduplicate(path_to, path_from)?;
+        if meta_src.is_dir() {
+            deduplicate(path_src, path_dest, tmp_path.as_ref())?;
             continue;
         }
 
-        if !meta_to.is_file() {
+        if !meta_src.is_file() {
             continue;
         }
 
-        let meta_from = match path_from.metadata() {
-            Err(err) if err.kind() == ErrorKind::NotFound => continue,
-            Err(err) => panic!("{}", err),
+        let meta_dest = match symlink_metadata(&path_dest) {
             Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => {
+                return Err(FileSystemError::Metadata {
+                    path: path_dest,
+                    source: err,
+                });
+            }
         };
 
-        if meta_to.ino() == meta_from.ino() {
+        if !meta_dest.is_file() {
             continue;
         }
 
-        if meta_to.size() != meta_from.size() {
+        if meta_src.ino() == meta_dest.ino() {
             continue;
         }
 
-        if !files_identical(&path_to, &path_from)? {
+        if meta_src.size() != meta_dest.size() {
             continue;
         }
 
-        let tmp_path = path_from.with_extension(".dedup_tmp");
-        hard_link(&path_to, &tmp_path).map_err(|err| FileSystemError::Hardlink {
-            from: path_to,
-            to: tmp_path.clone(),
+        if meta_src.mode() != meta_dest.mode() || meta_src.uid() != meta_dest.uid() || meta_src.gid() != meta_dest.gid() {
+            continue;
+        }
+
+        if !files_identical(&path_src, &path_dest)? {
+            continue;
+        }
+
+        hard_link(&path_src, &tmp_path).map_err(|err| FileSystemError::Hardlink {
+            from: path_src,
+            to: tmp_path.as_ref().to_path_buf(),
             source: err,
         })?;
-        rename(&tmp_path, &path_from).map_err(|err| FileSystemError::Rename {
-            from: tmp_path,
-            to: path_from,
+        rename(&tmp_path, &path_dest).map_err(|err| FileSystemError::Rename {
+            from: tmp_path.as_ref().to_path_buf(),
+            to: path_dest,
             source: err,
         })?;
     }
@@ -512,4 +524,49 @@ pub fn join_soft(a: impl AsRef<Path>, b: impl AsRef<Path>) -> PathBuf {
         }
     }
     joined
+}
+
+pub fn join_contained(a: impl AsRef<Path>, b: impl AsRef<Path>) -> PathBuf {
+    let base = a.as_ref();
+    let mut joined = base.to_path_buf();
+
+    for component in b.as_ref().components() {
+        match component {
+            Component::RootDir | Component::CurDir | Component::Prefix(_) => {}
+            Component::ParentDir => {
+                if joined != base {
+                    joined.pop();
+                }
+            }
+            Component::Normal(_) => joined.push(component),
+        }
+    }
+
+    joined
+}
+
+pub fn atomic_write(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> Result<(), FileSystemError> {
+    let tmp_path = path.as_ref().with_added_extension("tmp");
+
+    let mut file = File::create(&tmp_path).map_err(|err| FileSystemError::CreateFile {
+        path: tmp_path.clone(),
+        source: err,
+    })?;
+    file.write_all(contents.as_ref()).map_err(|err| FileSystemError::WriteFile {
+        path: tmp_path.clone(),
+        source: err,
+    })?;
+    file.sync_all().map_err(|err| FileSystemError::WriteFile {
+        path: tmp_path.clone(),
+        source: err,
+    })?;
+    drop(file);
+
+    rename(&tmp_path, &path).map_err(|err| FileSystemError::Rename {
+        from: tmp_path,
+        to: path.as_ref().to_path_buf(),
+        source: err,
+    })?;
+
+    Ok(())
 }

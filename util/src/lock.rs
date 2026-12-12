@@ -14,7 +14,7 @@ use thiserror::Error;
 use crate::fs::FileSystemError;
 
 #[derive(Error, Debug)]
-#[error("Failed to acquire an `{}`{}", kind, match path { Some(path) => format!("on `{}`", path.display()), None => String::from("")})]
+#[error("Failed to acquire `{}` {}", kind, match path { Some(path) => format!("on `{}`", path.display()), None => String::from("")})]
 pub struct FileLockError {
     pub kind: FileLockKind,
     pub path: Option<PathBuf>,

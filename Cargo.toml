@@ -1,13 +1,6 @@
 [workspace]
 resolver = "3"
-members = [
-    "cli",
-    "config",
-    "core",
-    "rootfs",
-    "runtime",
-    "util",
-]
+members = ["cli", "config", "core", "rootfs", "runtime", "util"]
 default-members = ["cli"]
 
 [workspace.package]
@@ -25,6 +18,7 @@ nix = "0.32.0"
 thiserror = "2.0.18"
 toml = "1.1.2"
 serde = "1.0.228"
+serde_json = "1.0.151"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
 

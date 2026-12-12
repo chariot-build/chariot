@@ -19,7 +19,7 @@ use chariot_core::{
     package::PACKAGE_BUILD_DIR,
     workdir::WorkDirectory,
 };
-use chariot_rootfs::{CachedPkgSet, StderrTarget};
+use chariot_rootfs::{CachedPkgSet, PkgSet, StderrTarget};
 use chariot_runtime::{Mount, MountKind, Overlay};
 use log::info;
 
@@ -40,13 +40,9 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
     let build_env_pkg = find_package(&config, PackagePlatform::Target, &lsp_options.package)
         .with_context(|| format!("Failed to resolve package `{}`", lsp_options.package))?;
 
-    info!("Getting build environment package set");
-    let pkgset = CachedPkgSet::get(&ctx.rootfs, &None, &build_env_pkg.dependencies.native, &mut stderr())?;
-
-    info!("Getting LSP package set");
-    let pkgset = CachedPkgSet::get(
-        &ctx.rootfs,
-        &pkgset,
+    let build_env_pkgset = PkgSet::new(None, &build_env_pkg.dependencies.native).map(Arc::new);
+    let pkgset = PkgSet::new(
+        build_env_pkgset,
         &BTreeSet::from(match lsp_options.lsp {
             SupportedLsp::Clangd => {
                 let clangd_package = match ctx.rootfs.lookup_package_of_binary("clangd") {
@@ -56,8 +52,10 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
                 [clangd_package]
             }
         }),
-        &mut stderr(),
-    )?;
+    );
+
+    info!("Getting build environment and LSP package sets");
+    let pkgset = CachedPkgSet::get(&ctx.rootfs, pkgset.as_ref(), &mut stderr())?;
 
     let manager = run_build(
         &ctx,

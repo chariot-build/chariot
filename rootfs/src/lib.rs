@@ -1,38 +1,38 @@
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    fs::{File, canonicalize, write},
+    fs::{File, canonicalize, read_to_string, write},
     io::{self, Cursor, ErrorKind, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::Duration,
 };
 
 use chariot_runtime::{Mount, MountKind, Overlay, OverlayUpperDirectory, RuntimeError, runtime_execute};
 use chariot_util::{
-    fs::{FileSystemError, MergeDirectoryError, force_rm, force_rm_contents, join_soft, make_path, merge_directory},
+    fs::{FileSystemError, MergeDirectoryError, atomic_write, dir_entries, force_rm, join_contained, make_path, merge_directory},
     lock::{DirLock, LockShared, would_block},
 };
 use reqwest::blocking::Client;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tar::Archive;
 use thiserror::Error;
 use xz2::read::XzDecoder;
 
 use crate::{
-    db::Database,
     manifest::{Manifest, ManifestFetchError, PLACEHOLDER_PACKAGE, PLACEHOLDER_ROOT_PACKAGES},
-    state::{CachedManifest, State},
+    pkgset::PkgSetMeta,
+    record::{PkgSetRecord, PkgSetRecordError, read_record},
 };
 
 pub use chariot_runtime::StderrTarget;
 pub use manifest::ManifestFetchSpec;
-pub use pkgset::{CachedPkgSet, GetPkgSetError, PkgSetState};
-pub use state::{StateReadError, StateWriteError};
+pub use pkgset::{CachedPkgSet, GetPkgSetError, PkgSet};
+pub use record::PkgSetState;
 
-mod db;
 mod manifest;
 mod pkgset;
-mod state;
+mod record;
 
 pub const DEFAULT_MANIFESTS_URL: &str = "https://cdn.chariot-build.dev/manifests/@ARCH@/@VERSION@.toml";
 
@@ -46,7 +46,7 @@ pub const CHARIOT_USER_GROUP: &str = "chariot";
 
 /// Describes the version of the on-disk rootfs. If the on-disk representation
 /// changes in a backwards incompatible way, this version should be bumped.
-const ROOTFS_VERSION: i64 = 4;
+const ROOTFS_VERSION: i64 = 8;
 
 #[derive(Debug, Error)]
 pub enum RootFSInitError {
@@ -56,11 +56,11 @@ pub enum RootFSInitError {
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
 
-    #[error(transparent)]
-    Database(#[from] rusqlite::Error),
+    #[error("RootFS directory `{}` is not empty", .0.display())]
+    NotEmpty(PathBuf),
 
-    #[error("Failed to write state file")]
-    StateWrite(#[from] StateWriteError),
+    #[error("Failed to serialize config file")]
+    SerializeConfig(#[source] serde_json::Error),
 
     #[error("RootFS manifest fetch error")]
     ManifestFetch(#[from] ManifestFetchError),
@@ -73,6 +73,33 @@ pub enum RootFSInitError {
 
     #[error("Invalid path `{}`", path.display())]
     InvalidPath { path: PathBuf, source: io::Error },
+
+    #[error(transparent)]
+    Get(#[from] RootFSGetError),
+
+    #[error("RootFS `{}` was replaced by another process during initialization", path.display())]
+    RacedInit { path: PathBuf },
+}
+
+#[derive(Debug, Error)]
+pub enum RootFSGetError {
+    #[error(transparent)]
+    FileSystem(#[from] FileSystemError),
+
+    #[error("Invalid path `{}`", path.display())]
+    InvalidPath { path: PathBuf, source: io::Error },
+
+    #[error("RootFS version mismatch, expected `{}`, got `{}`", expected, found)]
+    RootFSVersionMismatch { expected: i64, found: i64 },
+}
+
+#[derive(Debug, Error)]
+pub enum RootFSExecError {
+    #[error(transparent)]
+    FileSystem(#[from] FileSystemError),
+
+    #[error(transparent)]
+    Runtime(#[from] RuntimeError),
 }
 
 #[derive(Debug, Error)]
@@ -100,27 +127,12 @@ pub enum ArchiveInstallError {
 }
 
 #[derive(Debug, Error)]
-pub enum RootFSGetError {
-    #[error(transparent)]
-    FileSystem(#[from] FileSystemError),
-
-    #[error(transparent)]
-    Database(#[from] rusqlite::Error),
-
-    #[error("Failed to read state file")]
-    StateRead(#[from] StateReadError),
-
-    #[error("Invalid path `{}`", path.display())]
-    InvalidPath { path: PathBuf, source: io::Error },
-}
-
-#[derive(Debug, Error)]
 pub enum RootFSPruneError {
     #[error(transparent)]
     FileSystem(#[from] FileSystemError),
 
-    #[error(transparent)]
-    Database(#[from] rusqlite::Error),
+    #[error("Failed to read package set record")]
+    RecordRead(#[source] PkgSetRecordError),
 }
 
 #[derive(Debug, Error)]
@@ -128,49 +140,101 @@ pub enum RootFSListError {
     #[error(transparent)]
     FileSystem(#[from] FileSystemError),
 
-    #[error(transparent)]
-    Database(#[from] rusqlite::Error),
+    #[error("Failed to read package set record")]
+    RecordRead(#[source] PkgSetRecordError),
 }
 
-pub struct RootFS {
-    _lock: DirLock<LockShared>,
-    path: PathBuf,
-    state: State,
-    db: Mutex<Database>,
+#[derive(Deserialize, Serialize)]
+pub struct CachedManifest {
+    pub root_packages: HashSet<String>,
+    pub binary_to_package_map: HashMap<String, String>,
+
+    pub command_pkg_download: String,
+    pub command_pkg_install: String,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct RootFSConfig {
+    pub manifest: ManifestFetchSpec,
+    pub cached_manifest: CachedManifest,
 }
 
 enum RootFSPath {
+    CacheDirTag,
     Gitignore,
-    State,
-    Database,
+    Version,
+    Config,
     Fs,
-    ArchiveTmp,
+    Tmp,
     PackageSets,
-    PackageSet(i64),
-    PackageSetWork,
-}
-
-pub struct PkgSetMeta {
-    pub id: i64,
-    pub state: PkgSetState,
-    pub base: Option<i64>,
-    pub base_depth: u64,
-    pub size: u64,
-    pub packages: HashSet<String>,
+    PackageSet(u128),
+    PackageSetRecord(u128),
+    PackageSetOverlay(u128),
 }
 
 fn rootfs_sub_path(rootfs_path: impl AsRef<Path>, sub_path: RootFSPath) -> PathBuf {
     let base = rootfs_path.as_ref();
     match sub_path {
+        RootFSPath::CacheDirTag => base.join("CACHEDIR.TAG"),
+        RootFSPath::Version => base.join("version"),
         RootFSPath::Gitignore => base.join(".gitignore"),
-        RootFSPath::State => base.join("state.toml"),
-        RootFSPath::Database => base.join("rootfsdb.sqlite"),
+        RootFSPath::Config => base.join("config.json"),
         RootFSPath::Fs => base.join("fs"),
-        RootFSPath::ArchiveTmp => base.join(".archive_tmp"),
+        RootFSPath::Tmp => base.join(".tmp"),
         RootFSPath::PackageSets => base.join("pkgsets"),
-        RootFSPath::PackageSet(id) => base.join("pkgsets").join(id.to_string()),
-        RootFSPath::PackageSetWork => base.join("pkgsets").join(".work"),
+        RootFSPath::PackageSet(hash) => rootfs_sub_path(base, RootFSPath::PackageSets).join(format!("{:x}", hash)),
+        RootFSPath::PackageSetRecord(hash) => rootfs_sub_path(base, RootFSPath::PackageSet(hash)).join("record.json"),
+        RootFSPath::PackageSetOverlay(hash) => rootfs_sub_path(base, RootFSPath::PackageSet(hash)).join("overlay"),
     }
+}
+
+fn install_archive(dest: &Path, tmp_path: &Path, url: &str, compression: &str, hash: &str, subdir: Option<&str>) -> Result<(), ArchiveInstallError> {
+    let client = Client::builder().timeout(None).connect_timeout(Duration::from_secs(30)).build()?;
+    let archive_data = client.get(url).send()?.error_for_status()?.bytes()?;
+    let archive_hash = {
+        let mut hasher = Sha256::new();
+        hasher.update(&archive_data);
+        hex::encode(hasher.finalize())
+    };
+
+    if archive_hash != hash.as_ref() {
+        return Err(ArchiveInstallError::HashMismatch {
+            expected: hash.to_string(),
+            found: archive_hash,
+        });
+    }
+
+    let decompressor: &mut dyn io::Read = match compression.as_ref() {
+        "xz" => &mut XzDecoder::new(Cursor::new(archive_data)),
+        "zstd" => &mut zstd::Decoder::new(Cursor::new(archive_data)).map_err(|err| ArchiveInstallError::ZstdDecompression(err))?,
+        _ => return Err(ArchiveInstallError::UnknownCompression(compression.to_string())),
+    };
+
+    let unpack_path = match subdir {
+        None => dest,
+        Some(_) => tmp_path,
+    };
+
+    Archive::new(decompressor)
+        .unpack(&unpack_path)
+        .map_err(|err| ArchiveInstallError::TarUnpack {
+            to: unpack_path.to_path_buf(),
+            source: err,
+        })?;
+
+    if let Some(subdir) = subdir {
+        let from_path = unpack_path.join(subdir);
+        merge_directory(&from_path, &dest)?;
+        force_rm(unpack_path)?;
+    }
+
+    Ok(())
+}
+
+pub struct RootFS {
+    _lock: DirLock<LockShared>,
+    path: PathBuf,
+    config: RootFSConfig,
 }
 
 impl RootFS {
@@ -182,14 +246,23 @@ impl RootFS {
             source: err,
         })?;
 
+        let rootfs_lock = DirLock::exclusive_noblock(&path)?;
+
+        if !dir_entries(&path)?.is_empty() {
+            return Err(RootFSInitError::NotEmpty(path));
+        }
+
         let manifest = Manifest::fetch(&manifest_spec)?;
 
-        let rootfs_lock = DirLock::exclusive_noblock(&path)?;
-        force_rm_contents(&path, None)?;
-
         let gitignore_path = rootfs_sub_path(&path, RootFSPath::Gitignore);
-        write(&gitignore_path, "# Generated by Chariot\n*").map_err(|err| FileSystemError::WriteFile {
+        write(&gitignore_path, "# Generated by Chariot. DO NOT TOUCH!\n*").map_err(|err| FileSystemError::WriteFile {
             path: gitignore_path.clone(),
+            source: err,
+        })?;
+
+        let cachedirtag_path = rootfs_sub_path(&path, RootFSPath::CacheDirTag);
+        write(&cachedirtag_path, "Signature: 8a477f597d28d172789f06886806bc55\n# Generated by Chariot. DO NOT TOUCH!\n# Further information about what this is at https://bford.info/cachedir/.").map_err(|err| FileSystemError::WriteFile {
+            path: cachedirtag_path,
             source: err,
         })?;
 
@@ -197,7 +270,7 @@ impl RootFS {
             make_path(rootfs_sub_path(&path, sub_path))?;
         }
 
-        let state = State {
+        let config = RootFSConfig {
             manifest: manifest_spec.clone(),
             cached_manifest: CachedManifest {
                 root_packages: manifest.packages.root,
@@ -207,27 +280,37 @@ impl RootFS {
             },
         };
 
-        state.write(rootfs_sub_path(&path, RootFSPath::State), false)?;
+        let config_path = rootfs_sub_path(&path, RootFSPath::Config);
+        write(
+            &config_path,
+            serde_json::to_string_pretty(&config).map_err(RootFSInitError::SerializeConfig)?,
+        )
+        .map_err(|err| FileSystemError::WriteFile {
+            path: config_path,
+            source: err,
+        })?;
 
         for directory in manifest.directories {
-            make_path(join_soft(rootfs_sub_path(&path, RootFSPath::Fs), directory))?;
+            make_path(join_contained(rootfs_sub_path(&path, RootFSPath::Fs), directory))?;
         }
 
         for file in manifest.files {
-            let path = join_soft(rootfs_sub_path(&path, RootFSPath::Fs), file);
-            if let Some(parent_path) = path.parent() {
+            let file_path = join_contained(rootfs_sub_path(&path, RootFSPath::Fs), file);
+
+            if let Some(parent_path) = file_path.parent() {
                 make_path(parent_path)?;
-                File::create(&path).map_err(|err| FileSystemError::CreateFile {
-                    path: path.to_path_buf(),
-                    source: err,
-                })?;
             }
+
+            File::create(&file_path).map_err(|err| FileSystemError::CreateFile {
+                path: file_path,
+                source: err,
+            })?;
         }
 
         for archive in manifest.archives {
-            Self::install_archive(
+            install_archive(
                 &rootfs_sub_path(&path, RootFSPath::Fs),
-                &rootfs_sub_path(&path, RootFSPath::ArchiveTmp),
+                &rootfs_sub_path(&path, RootFSPath::Tmp),
                 &archive.url,
                 &archive.compression,
                 &archive.hash,
@@ -241,7 +324,7 @@ impl RootFS {
 
         let setup_command = manifest.commands.setup.replace(
             PLACEHOLDER_ROOT_PACKAGES,
-            &state
+            &config
                 .cached_manifest
                 .root_packages
                 .iter()
@@ -249,7 +332,6 @@ impl RootFS {
                 .collect::<Vec<_>>()
                 .join(" "),
         );
-
         let exit_code = runtime_execute(
             rootfs_sub_path(&path, RootFSPath::Fs),
             false,
@@ -266,21 +348,20 @@ impl RootFS {
             StderrTarget::Merge,
             vec!["bash", "-c", &setup_command],
         )?;
-
         if exit_code != 0 {
             return Err(RootFSInitError::SetupScript);
         }
 
-        let db = Database::connect(rootfs_sub_path(&path, RootFSPath::Database))?;
+        atomic_write(&rootfs_sub_path(&path, RootFSPath::Version), ROOTFS_VERSION.to_string())?;
 
-        state.write(rootfs_sub_path(&path, RootFSPath::State), true)?;
+        force_rm(rootfs_sub_path(&path, RootFSPath::Tmp))?;
 
-        Ok(Self {
-            _lock: rootfs_lock.relock_shared_noblock()?,
-            path,
-            state,
-            db: Mutex::new(db),
-        })
+        drop(rootfs_lock);
+
+        match Self::get(&path)? {
+            Some(rootfs) => Ok(rootfs),
+            None => Err(RootFSInitError::RacedInit { path }),
+        }
     }
 
     pub fn get(path: impl AsRef<Path>) -> Result<Option<Self>, RootFSGetError> {
@@ -301,67 +382,192 @@ impl RootFS {
             Ok(lock) => lock,
         };
 
-        let state = match State::read(rootfs_sub_path(&path, RootFSPath::State))? {
-            None => return Ok(None),
-            Some(state) => state,
+        let version_path = rootfs_sub_path(&path, RootFSPath::Version);
+        let version = match read_to_string(&version_path) {
+            Ok(data) => match data.trim().parse::<i64>() {
+                Ok(version) => version,
+                Err(_) => return Ok(None),
+            },
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => {
+                return Err(RootFSGetError::FileSystem(FileSystemError::ReadFile {
+                    path: version_path,
+                    source: err,
+                }));
+            }
+        };
+
+        if version != ROOTFS_VERSION {
+            return Err(RootFSGetError::RootFSVersionMismatch {
+                expected: ROOTFS_VERSION,
+                found: version,
+            });
+        }
+
+        let config_path = rootfs_sub_path(&path, RootFSPath::Config);
+        let config = match read_to_string(&config_path) {
+            Ok(data) => match serde_json::from_str::<RootFSConfig>(&data) {
+                Ok(config) => config,
+                Err(_) => return Ok(None),
+            },
+            Err(err) if err.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(err) => {
+                return Err(RootFSGetError::FileSystem(FileSystemError::ReadFile {
+                    path: config_path,
+                    source: err,
+                }));
+            }
         };
 
         Ok(Some(Self {
             _lock: rootfs_lock,
-            db: Mutex::new(Database::connect(rootfs_sub_path(&path, RootFSPath::Database))?),
             path,
-            state,
+            config,
         }))
     }
 
-    fn install_archive(
-        dest: &Path,
-        tmp_path: &Path,
-        url: &str,
-        compression: &str,
-        hash: &str,
-        subdir: Option<&str>,
-    ) -> Result<(), ArchiveInstallError> {
-        let client = Client::builder().timeout(None).connect_timeout(Duration::from_secs(30)).build()?;
-        let archive_data = client.get(url).send()?.error_for_status()?.bytes()?;
-        let archive_hash = {
-            let mut hasher = Sha256::new();
-            hasher.update(&archive_data);
-            hex::encode(hasher.finalize())
-        };
-
-        if archive_hash != hash.as_ref() {
-            return Err(ArchiveInstallError::HashMismatch {
-                expected: hash.to_string(),
-                found: archive_hash,
-            });
-        }
-
-        let decompressor: &mut dyn io::Read = match compression.as_ref() {
-            "xz" => &mut XzDecoder::new(Cursor::new(archive_data)),
-            "zstd" => &mut zstd::Decoder::new(Cursor::new(archive_data)).map_err(|err| ArchiveInstallError::ZstdDecompression(err))?,
-            _ => return Err(ArchiveInstallError::UnknownCompression(compression.to_string())),
-        };
-
-        let unpack_path = match subdir {
-            None => dest,
-            Some(_) => tmp_path,
-        };
-
-        Archive::new(decompressor)
-            .unpack(&unpack_path)
-            .map_err(|err| ArchiveInstallError::TarUnpack {
-                to: unpack_path.to_path_buf(),
+    fn read_pkgset_dirs(&self) -> Result<Vec<(u128, Option<PkgSetRecord>)>, PkgSetRecordError> {
+        let mut pkgsets = Vec::new();
+        for entry in dir_entries(self.sub_path(RootFSPath::PackageSets))? {
+            let meta = entry.metadata().map_err(|err| FileSystemError::Metadata {
+                path: entry.path(),
                 source: err,
             })?;
 
-        if let Some(subdir) = subdir {
-            let from_path = unpack_path.join(subdir);
-            merge_directory(&from_path, &dest)?;
-            force_rm(unpack_path)?;
+            if !meta.is_dir() {
+                continue;
+            }
+
+            let Some(hash) = entry.file_name().to_str().and_then(|name| u128::from_str_radix(name, 16).ok()) else {
+                continue;
+            };
+
+            pkgsets.push((hash, read_record(&self.sub_path(RootFSPath::PackageSetRecord(hash)))?));
         }
 
-        Ok(())
+        Ok(pkgsets)
+    }
+
+    fn read_pkgset_records(&self) -> Result<Vec<PkgSetMeta>, PkgSetRecordError> {
+        Ok(self
+            .read_pkgset_dirs()?
+            .into_iter()
+            .filter_map(|(hash, record)| record.map(|record| PkgSetMeta::new(hash, record)))
+            .collect())
+    }
+
+    pub fn list_pkgsets(&self) -> Result<Vec<PkgSetMeta>, RootFSListError> {
+        let _pkgsets_lock = DirLock::shared(self.sub_path(RootFSPath::PackageSets))?;
+
+        Ok(self.read_pkgset_records().map_err(RootFSListError::RecordRead)?)
+    }
+
+    pub fn prune_pkgsets(&self, predicate: impl Fn(&PkgSetMeta) -> bool) -> Result<(usize, usize, usize), RootFSPruneError> {
+        let _pkgsets_lock = DirLock::exclusive(self.sub_path(RootFSPath::PackageSets))?;
+
+        let mut pkgsets = HashMap::new();
+        let mut orphaned_pkgsets = Vec::new();
+        for (hash, record) in self.read_pkgset_dirs().map_err(RootFSPruneError::RecordRead)? {
+            match record {
+                None => orphaned_pkgsets.push(hash),
+                Some(record) => {
+                    pkgsets.insert(hash, PkgSetMeta::new(hash, record));
+                }
+            }
+        }
+
+        let pkgsets_total = pkgsets.len() + orphaned_pkgsets.len();
+        let mut pkgsets_removed: usize = 0;
+        let mut pkgsets_in_use: usize = 0;
+
+        let referenced_bases = pkgsets.values().filter_map(|meta| meta.base).collect::<HashSet<_>>();
+
+        for hash in orphaned_pkgsets {
+            if referenced_bases.contains(&hash) {
+                pkgsets_in_use += 1;
+                continue;
+            }
+
+            let path = self.sub_path(RootFSPath::PackageSet(hash));
+
+            let _lock = match DirLock::exclusive_noblock(&path) {
+                result if would_block(&result) => {
+                    pkgsets_in_use += 1;
+                    continue;
+                }
+                result => result,
+            }?;
+
+            force_rm(&path)?;
+            pkgsets_removed += 1;
+        }
+
+        let mut dep_counts = HashMap::new();
+        for meta in pkgsets.values() {
+            if let Some(base) = meta.base {
+                *dep_counts.entry(base).or_insert(0) += 1;
+            }
+        }
+
+        let mut queued_pkgsets = VecDeque::new();
+        for hash in pkgsets.keys() {
+            if dep_counts.get(hash).copied().unwrap_or(0) > 0 {
+                continue;
+            }
+            queued_pkgsets.push_back(*hash);
+        }
+
+        while let Some(pkgset_hash) = queued_pkgsets.pop_front() {
+            let Some(pkgset) = pkgsets.get(&pkgset_hash) else {
+                continue;
+            };
+
+            let path = self.sub_path(RootFSPath::PackageSet(pkgset.hash));
+
+            let _lock = match DirLock::exclusive_noblock(&path) {
+                result if would_block(&result) => {
+                    pkgsets_in_use += 1;
+                    continue;
+                }
+                result => result,
+            }?;
+
+            if !predicate(pkgset) {
+                continue;
+            }
+
+            force_rm(self.sub_path(RootFSPath::PackageSetRecord(pkgset.hash)))?;
+            force_rm(&path)?;
+            pkgsets_removed += 1;
+
+            if let Some(base) = pkgset.base {
+                if let Some(count) = dep_counts.get_mut(&base) {
+                    *count -= 1;
+                    if *count == 0 {
+                        dep_counts.remove(&base);
+                        queued_pkgsets.push_back(base);
+                    }
+                }
+            }
+        }
+
+        Ok((pkgsets_total, pkgsets_removed, pkgsets_in_use))
+    }
+
+    fn sub_path(&self, sub_path: RootFSPath) -> PathBuf {
+        rootfs_sub_path(&self.path, sub_path)
+    }
+
+    pub fn get_manifest_spec(&self) -> &ManifestFetchSpec {
+        &self.config.manifest
+    }
+
+    pub fn lookup_package_of_binary(&self, binary: impl AsRef<str>) -> Option<&String> {
+        self.config.cached_manifest.binary_to_package_map.get(binary.as_ref())
+    }
+
+    fn lock_fs_shared(&self) -> Result<DirLock<LockShared>, FileSystemError> {
+        DirLock::shared(self.sub_path(RootFSPath::Fs))
     }
 
     fn download_native_package(&self, package: impl AsRef<str>, logger: &mut dyn Write) -> Result<bool, RuntimeError> {
@@ -383,7 +589,7 @@ impl RootFS {
                 "bash",
                 "-c",
                 &self
-                    .state
+                    .config
                     .cached_manifest
                     .command_pkg_download
                     .replace(PLACEHOLDER_PACKAGE, package.as_ref()),
@@ -400,16 +606,18 @@ impl RootFS {
         work_path: impl AsRef<Path>,
         package: impl AsRef<str>,
         logger: &mut dyn Write,
-    ) -> Result<bool, RuntimeError> {
-        let mut lower_directories = vec![self.sub_path(RootFSPath::Fs)];
+    ) -> Result<bool, RootFSExecError> {
+        let _fs_lock = self.lock_fs_shared()?;
+
+        let mut lower_directories = Vec::new();
 
         let mut base = base;
         while let Some(pkgset) = base {
-            lower_directories.insert(1, pkgset.path());
+            lower_directories.push(self.sub_path(RootFSPath::PackageSetOverlay(pkgset.hash())));
             base = pkgset.base.as_deref();
         }
 
-        lower_directories.reverse();
+        lower_directories.push(self.sub_path(RootFSPath::Fs));
 
         let exit_code = runtime_execute(
             self.sub_path(RootFSPath::Fs),
@@ -438,7 +646,7 @@ impl RootFS {
                 "bash",
                 "-c",
                 &self
-                    .state
+                    .config
                     .cached_manifest
                     .command_pkg_install
                     .replace(PLACEHOLDER_PACKAGE, package.as_ref()),
@@ -446,93 +654,6 @@ impl RootFS {
         )?;
 
         return Ok(exit_code == 0);
-    }
-
-    pub fn list_pkgsets(&self) -> Result<Vec<PkgSetMeta>, RootFSListError> {
-        let _pkgsets_lock = DirLock::exclusive(self.sub_path(RootFSPath::PackageSets))?;
-
-        let pkgsets = self.db.lock().unwrap().get_pkgsets()?;
-
-        Ok(pkgsets)
-    }
-
-    pub fn prune_pkgsets(&self, predicate: fn(pkgset_meta: &PkgSetMeta) -> bool) -> Result<(usize, usize, usize), RootFSPruneError> {
-        let _pkgsets_lock = DirLock::exclusive(self.sub_path(RootFSPath::PackageSets))?;
-
-        let pkgsets = self
-            .db
-            .lock()
-            .unwrap()
-            .get_pkgsets()?
-            .into_iter()
-            .map(|meta| (meta.id, meta))
-            .collect::<HashMap<_, _>>();
-
-        let pkgsets_total = pkgsets.len();
-        let mut pkgsets_removed: usize = 0;
-        let mut pkgsets_in_use: usize = 0;
-
-        let mut dep_counts = HashMap::new();
-        for meta in pkgsets.values() {
-            if let Some(base) = meta.base {
-                *dep_counts.entry(base).or_insert(0) += 1;
-            }
-        }
-
-        let mut queued_pkgsets = VecDeque::new();
-        for id in pkgsets.keys() {
-            if dep_counts.get(id).copied().unwrap_or(0) > 0 {
-                continue;
-            }
-            queued_pkgsets.push_back(*id);
-        }
-
-        while let Some(pkgset_id) = queued_pkgsets.pop_front() {
-            let pkgset = &pkgsets[&pkgset_id];
-            let path = self.sub_path(RootFSPath::PackageSet(pkgset.id));
-
-            let _lock = match DirLock::exclusive_noblock(&path) {
-                result if would_block(&result) => {
-                    pkgsets_in_use += 1;
-                    continue;
-                }
-                result => result,
-            }?;
-
-            if !predicate(&pkgset) {
-                continue;
-            }
-
-            self.db.lock().unwrap().update_pkgset(pkgset.id, &PkgSetState::Unknown, None)?;
-            force_rm(&path)?;
-
-            self.db.lock().unwrap().remove_pkgset(pkgset.id)?;
-            pkgsets_removed += 1;
-
-            if let Some(base) = &pkgset.base {
-                if let Some(count) = dep_counts.get_mut(base) {
-                    *count -= 1;
-                    if *count == 0 {
-                        dep_counts.remove(base);
-                        queued_pkgsets.push_back(*base);
-                    }
-                }
-            }
-        }
-
-        Ok((pkgsets_total, pkgsets_removed, pkgsets_in_use))
-    }
-
-    fn sub_path(&self, sub_path: RootFSPath) -> PathBuf {
-        rootfs_sub_path(&self.path, sub_path)
-    }
-
-    pub fn get_manifest_spec(&self) -> &ManifestFetchSpec {
-        &self.state.manifest
-    }
-
-    pub fn lookup_package_of_binary(&self, binary: impl AsRef<str>) -> Option<&String> {
-        self.state.cached_manifest.binary_to_package_map.get(binary.as_ref())
     }
 
     pub fn exec(
@@ -550,21 +671,25 @@ impl RootFS {
         root_readonly: bool,
         root_rw_overlay: Option<OverlayUpperDirectory>,
         root_overlays: Vec<PathBuf>,
-    ) -> Result<i32, RuntimeError> {
+    ) -> Result<i32, RootFSExecError> {
+        let _fs_lock = self.lock_fs_shared()?;
+
         let mut early_mounts = Vec::new();
 
         let mut lower_directories = root_overlays;
         if let Some(pkgset) = pkgset {
             assert!(Arc::ptr_eq(self, &pkgset.rootfs));
 
-            lower_directories.push(pkgset.path());
+            lower_directories.push(self.sub_path(RootFSPath::PackageSetOverlay(pkgset.hash())));
 
             let mut base = &pkgset.base;
             while let Some(pkgset) = base {
-                lower_directories.push(pkgset.path());
+                lower_directories.push(self.sub_path(RootFSPath::PackageSetOverlay(pkgset.hash())));
                 base = &pkgset.base;
             }
         }
+
+        let root_readonly = root_readonly || root_rw_overlay.is_none();
 
         if root_rw_overlay.is_some() || lower_directories.len() > 0 {
             lower_directories.push(self.sub_path(RootFSPath::Fs));
@@ -578,7 +703,7 @@ impl RootFS {
             });
         }
 
-        runtime_execute(
+        Ok(runtime_execute(
             self.sub_path(RootFSPath::Fs),
             root_readonly,
             CHARIOT_USER_UID,
@@ -593,6 +718,6 @@ impl RootFS {
             stdout,
             stderr,
             args,
-        )
+        )?)
     }
 }

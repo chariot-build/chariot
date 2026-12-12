@@ -5,7 +5,7 @@ use std::{
     thread,
 };
 
-use chariot_rootfs::GetPkgSetError;
+use chariot_rootfs::{GetPkgSetError, RootFSExecError};
 use chariot_runtime::RuntimeError;
 use chariot_util::fs::FileSystemError;
 use thiserror::Error;
@@ -24,6 +24,9 @@ use crate::{
 
 #[derive(Debug, Error)]
 pub enum ExecuteError {
+    #[error(transparent)]
+    Exec(#[from] RootFSExecError),
+
     #[error(transparent)]
     ExecEnv(#[from] CreateExecEnvError),
 

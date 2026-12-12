@@ -1,10 +1,10 @@
 use std::{
     collections::HashMap,
     env,
-    ffi::{CString, OsStr},
+    ffi::{CString, OsStr, c_uint},
     fs::{File, create_dir_all, exists, metadata, remove_dir, remove_file, write},
     io::Write,
-    os::fd::{AsFd, OwnedFd},
+    os::fd::{AsFd, AsRawFd, OwnedFd, RawFd},
     panic,
     path::{Component, Path, PathBuf},
     process::exit,
@@ -12,6 +12,7 @@ use std::{
 
 use nix::{
     fcntl::OFlag,
+    libc,
     mount::{MntFlags, MsFlags, mount, umount2},
     poll::{PollFd, PollFlags, poll},
     sched::{CloneFlags, unshare},
@@ -27,6 +28,45 @@ enum StderrDest {
     Pipe(OwnedFd),
     MergeWithStdout,
     Null,
+}
+
+// Closes every descriptor inherited from the build process except stdio and
+// `extra`, which holds the pipe ends the program is going to be wired up to.
+//
+// Only the innermost process of the fork chain execs, so `O_CLOEXEC` never
+// fires for the supervisors in between. Without this they keep a copy of every
+// descriptor the build process had open, including locks taken by other task
+// threads: an flock lives as long as the last copy of its descriptor, so those
+// locks would stay held for as long as the container runs.
+fn close_inherited_fds(extra: [Option<RawFd>; 2]) {
+    // Stdio is kept open: the supervisors report panics through stderr, and a
+    // piped stdin arrives on descriptor zero.
+    let mut keep = [0, 1, 2, 0, 0];
+    let mut kept = 3;
+    for fd in extra.into_iter().flatten() {
+        keep[kept] = fd;
+        kept += 1;
+    }
+
+    let keep = &mut keep[..kept];
+    keep.sort_unstable();
+
+    // Closing the gaps between the kept descriptors avoids having to move them
+    // to fixed numbers first.
+    let mut low: RawFd = 0;
+    for &fd in keep.iter() {
+        if fd > low {
+            close_fd_range(low as c_uint, (fd - 1) as c_uint);
+        }
+        low = fd + 1;
+    }
+    close_fd_range(low as c_uint, c_uint::MAX);
+}
+
+fn close_fd_range(from: c_uint, to: c_uint) {
+    // A single syscall, which is what makes this usable after forking from a
+    // multithreaded process; walking `/proc/self/fd` would not be.
+    unsafe { libc::syscall(libc::SYS_close_range, from, to, 0) };
 }
 
 pub(super) fn runtime_execute_bare(
@@ -121,6 +161,14 @@ pub(super) fn runtime_execute_bare(
                 None if matches!(stderr, StderrTarget::Merge) && stdout_has_pipe => StderrDest::MergeWithStdout,
                 None => StderrDest::Null,
             };
+
+            close_inherited_fds([
+                stdout_fd.as_ref().map(|fd| fd.as_raw_fd()),
+                match &stderr_fd {
+                    StderrDest::Pipe(fd) => Some(fd.as_raw_fd()),
+                    StderrDest::MergeWithStdout | StderrDest::Null => None,
+                },
+            ]);
 
             child(
                 rootfs_path,

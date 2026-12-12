@@ -1,6 +1,6 @@
-use std::{collections::HashMap, hash::Hash, path::PathBuf};
+use std::{collections::HashMap, hash::Hash, path::PathBuf, sync::Arc};
 
-use chariot_rootfs::CachedPkgSet;
+use chariot_rootfs::{CachedPkgSet, PkgSet};
 use chariot_runtime::{
     Mount,
     MountKind::{self, OverlayFS},
@@ -147,8 +147,9 @@ pub(crate) fn fetch(
     }
 
     let mut pkgset_logger = tracer.prepare_step(id, PrepareStep::Pkgset);
-    let root_pkgset = CachedPkgSet::get(&ctx.rootfs, &None, &prepare.global_env.global_native_packages, &mut pkgset_logger)?;
-    let pkgset = CachedPkgSet::get(&ctx.rootfs, &root_pkgset, &prepare.dependencies.native, &mut pkgset_logger)?;
+    let root_pkgset = PkgSet::new(None, &prepare.global_env.global_native_packages).map(Arc::new);
+    let pkgset = PkgSet::new(root_pkgset, &prepare.dependencies.native);
+    let pkgset = CachedPkgSet::get(&ctx.rootfs, pkgset.as_ref(), &mut pkgset_logger)?;
 
     let exec_env = ExecEnv::assemble(
         ctx,

@@ -7,8 +7,8 @@ use std::{
     sync::Arc,
 };
 
-use chariot_rootfs::CachedPkgSet;
-use chariot_runtime::{Mount, MountKind, Overlay, OverlayUpperDirectory, RuntimeError, StderrTarget};
+use chariot_rootfs::{CachedPkgSet, RootFSExecError};
+use chariot_runtime::{Mount, MountKind, Overlay, OverlayUpperDirectory, StderrTarget};
 use chariot_util::{fs::FileSystemError, hash::hash_directory};
 use thiserror::Error;
 use xxhash_rust::xxh3::Xxh3;
@@ -187,7 +187,7 @@ impl<'a> ExecEnv<'a> {
         stdout: Option<&mut dyn Write>,
         stderr: StderrTarget<'_>,
         args: Vec<impl AsRef<str>>,
-    ) -> Result<i32, RuntimeError> {
+    ) -> Result<i32, RootFSExecError> {
         let source_mounts = iter::chain(
             self.sources
                 .iter()
@@ -279,7 +279,7 @@ impl<'a> ExecEnv<'a> {
             stderr,
             args,
             self.pkgset.as_deref(),
-            !self.root_readonly,
+            self.root_readonly,
             self.root_rw_overlay.clone(),
             match &self.tool_overlay {
                 None => Vec::new(),

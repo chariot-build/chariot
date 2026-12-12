@@ -1,6 +1,6 @@
-use std::{hash::Hash, path::PathBuf};
+use std::{hash::Hash, path::PathBuf, sync::Arc};
 
-use chariot_rootfs::CachedPkgSet;
+use chariot_rootfs::{CachedPkgSet, PkgSet};
 use chariot_runtime::{Mount, MountKind, StderrTarget};
 use chariot_util::{fs::force_rm_contents, hash::hash_directory};
 use xxhash_rust::xxh3::Xxh3;
@@ -50,8 +50,9 @@ pub(crate) fn build(
         }
 
         let mut pkgset_logger = tracer.package_step(id, PackageStep::Pkgset);
-        let root_pkgset = CachedPkgSet::get(&ctx.rootfs, &None, &package.global_env.global_native_packages, &mut pkgset_logger)?;
-        let pkgset = CachedPkgSet::get(&ctx.rootfs, &root_pkgset, &package.dependencies.native, &mut pkgset_logger)?;
+        let root_pkgset = PkgSet::new(None, &package.global_env.global_native_packages).map(Arc::new);
+        let pkgset = PkgSet::new(root_pkgset, &package.dependencies.native);
+        let pkgset = CachedPkgSet::get(&ctx.rootfs, pkgset.as_ref(), &mut pkgset_logger)?;
 
         let exec_env = ExecEnv::assemble(
             ctx,

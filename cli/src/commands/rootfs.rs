@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, io::stdout, sync::Arc};
 
 use anyhow::{Context, Result, bail};
-use chariot_rootfs::{CachedPkgSet, ManifestFetchSpec, PkgSetState, RootFS};
+use chariot_rootfs::{CachedPkgSet, ManifestFetchSpec, PkgSet, PkgSetState, RootFS};
 use log::info;
 
 use crate::args::{PkgsetCommand, RootFSCommand, RootFSOptions};
@@ -41,27 +41,42 @@ pub fn run(options: RootFSOptions) -> Result<()> {
                 info!("no cached package sets");
                 return Ok(());
             }
-            info!("{:<6} {:<12} {:<6} {:<6} {:<12} packages", "id", "state", "base", "depth", "size");
-            info!("{}", "-".repeat(60));
-            for ps in pkgsets {
-                let state = match ps.state {
-                    PkgSetState::Unknown => "unknown",
-                    PkgSetState::Cached => "cached",
-                    PkgSetState::Deduplicated => "deduped",
-                };
+            info!("{:<14} {:<12} {:<14} {:<6} {:<12} packages", "id", "state", "base", "depth", "size");
+            info!("{}", "-".repeat(76));
+
+            for ps in &pkgsets {
+                let mut depth = 0;
+                let mut base = ps.base;
+
+                while let Some(hash) = base
+                    && depth < pkgsets.len() as u64
+                {
+                    let Some(record) = pkgsets.iter().find(|o| o.hash == hash) else {
+                        break;
+                    };
+
+                    depth += 1;
+                    base = record.base;
+                }
+
                 info!(
-                    "{:<6} {:<12} {:<6} {:<6} {:<12} {}",
-                    ps.id,
-                    state,
-                    ps.base.map(|id| id.to_string()).unwrap_or(String::new()),
-                    ps.base_depth,
-                    format_size(ps.size),
+                    "{:<14} {:<12} {:<14} {:<6} {:<12} {}",
+                    abbreviate_hash(ps.hash),
+                    match ps.state {
+                        PkgSetState::Deduplicated => "deduped",
+                        PkgSetState::Installed => "cached",
+                        PkgSetState::Uninitialized => "uninitialized",
+                    },
+                    ps.base.map(abbreviate_hash).unwrap_or(String::new()),
+                    depth,
+                    ps.size.map_or(String::from("unknown"), |size| format_size(size)),
                     ps.packages.iter().map(|str| str.as_ref()).collect::<Vec<_>>().join(", "),
                 );
             }
         }
         RootFSCommand::Pkgset(PkgsetCommand::Cache { packages }) => {
-            CachedPkgSet::get(&rootfs, &None, &BTreeSet::from_iter(packages.iter()), &mut stdout()).context("failed to get cached package set")?;
+            CachedPkgSet::get(&rootfs, PkgSet::new(None, &BTreeSet::from_iter(packages.iter())).as_ref(), &mut stdout())
+                .context("failed to get cached package set")?;
         }
         RootFSCommand::Purge => {
             let (total, removed, in_use) = rootfs.prune_pkgsets(|_| true)?;
@@ -84,4 +99,8 @@ fn format_size(bytes: u64) -> String {
         unit = u;
     }
     if unit == "B" { format!("{bytes}B") } else { format!("{value:.1}{unit}") }
+}
+
+fn abbreviate_hash(hash: u128) -> String {
+    format!("{hash:x}").chars().take(12).collect()
 }

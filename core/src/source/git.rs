@@ -1,5 +1,6 @@
 use std::{collections::HashMap, io::Write, path::PathBuf};
 
+use chariot_rootfs::RootFSExecError;
 use chariot_runtime::{Mount, MountKind, RuntimeError, StderrTarget};
 use chariot_util::fs::FileSystemError;
 use thiserror::Error;
@@ -8,6 +9,9 @@ use crate::{CoreContext, bash_command, config::source::GitSource, workdir::WorkD
 
 #[derive(Debug, Error)]
 pub enum GitFetchError {
+    #[error(transparent)]
+    Exec(#[from] RootFSExecError),
+
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
 

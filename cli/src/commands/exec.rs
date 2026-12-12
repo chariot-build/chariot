@@ -17,7 +17,7 @@ use chariot_core::{
     execenv::ExecEnv,
     workdir::WorkDirectory,
 };
-use chariot_rootfs::{CachedPkgSet, StderrTarget};
+use chariot_rootfs::{CachedPkgSet, PkgSet, StderrTarget};
 use chariot_runtime::{Mount, MountKind, OverlayUpperDirectory};
 use chariot_util::fs::make_path;
 
@@ -63,7 +63,7 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
         .map(String::as_str)
         .chain(build_env_pkg.iter().flat_map(|pkg| pkg.dependencies.native.iter().map(String::as_str)))
         .collect();
-    let pkgset = CachedPkgSet::get(&ctx.rootfs, &None, &native_pkgs, &mut stderr())?;
+    let pkgset = CachedPkgSet::get(&ctx.rootfs, PkgSet::new(None, &native_pkgs).as_ref(), &mut stderr())?;
 
     if let Some(pkg) = build_env_pkg {
         for dep in &pkg.dependencies.packages {

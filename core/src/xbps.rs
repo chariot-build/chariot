@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use chariot_rootfs::CachedPkgSet;
+use chariot_rootfs::{CachedPkgSet, RootFSExecError};
 use chariot_runtime::{Mount, MountKind, OverlayUpperDirectory, RuntimeError, StderrTarget};
 use chariot_util::fs::FileSystemError;
 use thiserror::Error;
@@ -29,6 +29,9 @@ pub enum XBPSValidationError {
 #[derive(Debug, Error)]
 pub enum XBPSPackageCreateError {
     #[error(transparent)]
+    Exec(#[from] RootFSExecError),
+
+    #[error(transparent)]
     Runtime(#[from] RuntimeError),
 
     #[error(transparent)]
@@ -43,6 +46,9 @@ pub enum XBPSPackageCreateError {
 
 #[derive(Debug, Error)]
 pub enum XBPSPackageInstallError {
+    #[error(transparent)]
+    Exec(#[from] RootFSExecError),
+
     #[error(transparent)]
     FileSystem(#[from] FileSystemError),
 

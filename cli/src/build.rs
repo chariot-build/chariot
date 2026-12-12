@@ -18,7 +18,9 @@ use chariot_core::{
     tracer::Tracer,
     workdir::WorkDirectory,
 };
-use chariot_rootfs::{CachedPkgSet, DEFAULT_MANIFESTS_URL, ManifestFetchSpec, RootFS};
+use chariot_rootfs::{CachedPkgSet, DEFAULT_MANIFESTS_URL, ManifestFetchSpec, PkgSet, RootFS, RootFSGetError, RootFSInitError};
+use chariot_util::fs::force_rm_contents;
+use dialoguer::Confirm;
 use log::warn;
 
 use crate::{
@@ -79,7 +81,15 @@ pub fn prepare_build(
         config,
     } = resolve_profile(cache, build_opts.config_opts, local_config)?;
 
-    let rootfs = Arc::new(match RootFS::get(&build_opts.rootfs).context("Failed to get rootfs")? {
+    let existing_rootfs = match RootFS::get(&build_opts.rootfs) {
+        Err(RootFSGetError::RootFSVersionMismatch { expected, found }) => {
+            warn!("Rootfs version `{found}` is outdated (expected `{expected}`), reinitializing");
+            None
+        }
+        result => result.context("Failed to get rootfs")?,
+    };
+
+    let rootfs = Arc::new(match existing_rootfs {
         None => {
             let (bar, writer): (Option<usize>, &mut dyn Write) = match terminal {
                 Some(terminal) => {
@@ -92,22 +102,61 @@ pub fn prepare_build(
                 None => (None, &mut stderr()),
             };
 
-            let rootfs = RootFS::init(
-                &build_opts.rootfs,
-                &ManifestFetchSpec {
-                    url: base_config.rootfs.url.unwrap_or(String::from(DEFAULT_MANIFESTS_URL)),
-                    version: base_config.rootfs.version,
-                    hash: base_config.rootfs.hash.clone(),
-                },
-                writer,
-            )
-            .context("Failed to initialize rootfs")?;
+            let manifest_spec = ManifestFetchSpec {
+                url: base_config.rootfs.url.unwrap_or(String::from(DEFAULT_MANIFESTS_URL)),
+                version: base_config.rootfs.version.clone(),
+                hash: base_config.rootfs.hash.clone(),
+            };
+            let rootfs = match RootFS::init(&build_opts.rootfs, &manifest_spec, writer) {
+                Err(RootFSInitError::NotEmpty(path)) => {
+                    if let Some(terminal) = terminal
+                        && let Some(bar) = bar
+                    {
+                        terminal.remove_bar(bar);
+                    }
 
-            if let Some(terminal) = terminal
-                && let Some(bar) = bar
-            {
-                terminal.remove_bar(bar);
-            }
+                    let ok = Confirm::new()
+                            .default(false)
+                            .with_prompt(format!("RootFS is not empty. It must be wiped before RootFS can be initialized. Proceed? (BEWARE THIS WILL DELETE EVERYTHING IN `{}`)", path.display()))
+                            .interact()?;
+
+                    if !ok {
+                        bail!("Failed to initialize rootfs. The directory is not empty.");
+                    }
+
+                    force_rm_contents(path, None).context("Failed to wipe rootfs directory")?;
+
+                    let (bar, writer): (Option<usize>, &mut dyn Write) = match terminal {
+                        Some(terminal) => {
+                            let bar = terminal.add_bar(format!("Initializing rootfs `{}`", base_config.rootfs.version));
+
+                            terminal.set_bar_message(bar, "Downloading...");
+
+                            (Some(bar), &mut terminal.get_bar_writer(bar))
+                        }
+                        None => (None, &mut stderr()),
+                    };
+
+                    let result = RootFS::init(&build_opts.rootfs, &manifest_spec, writer);
+
+                    if let Some(terminal) = terminal
+                        && let Some(bar) = bar
+                    {
+                        terminal.remove_bar(bar);
+                    }
+
+                    result
+                }
+                result => {
+                    if let Some(terminal) = terminal
+                        && let Some(bar) = bar
+                    {
+                        terminal.remove_bar(bar);
+                    }
+
+                    result
+                }
+            }.context("Failed to initialize rootfs")?;
 
             rootfs
         }
@@ -156,7 +205,10 @@ pub fn prepare_build(
             None => (None, &mut stderr()),
         };
 
-        binary_to_pkgset.insert(binary, CachedPkgSet::get(&rootfs, &None, &BTreeSet::from([pkg]), writer)?);
+        binary_to_pkgset.insert(
+            binary,
+            CachedPkgSet::get(&rootfs, PkgSet::new(None, &BTreeSet::from([pkg])).as_ref(), writer)?,
+        );
 
         if let Some(terminal) = terminal
             && let Some(bar) = bar
