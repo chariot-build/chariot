@@ -1,6 +1,6 @@
 {
     inputs = {
-        nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+        nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
     };
 
     outputs =
@@ -35,7 +35,16 @@
 
                     cargoLock.lockFile = ./Cargo.lock;
 
-                    nativeBuildInputs = with pkgs; [ installShellFiles ];
+                    nativeBuildInputs = with pkgs; [
+                        installShellFiles
+                        pkg-config
+                    ];
+
+                    buildInputs = with pkgs; [
+                        aws-lc
+                        sqlite
+                        zstd
+                    ];
 
                     postInstall = ''
                         installShellCompletion --name chariot.bash --bash <($out/bin/chariot support completions bash)
