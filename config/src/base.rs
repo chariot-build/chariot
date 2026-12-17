@@ -18,6 +18,7 @@ pub enum ConfigError {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RootFSConfig {
     pub version: String,
     pub hash: String,
@@ -25,6 +26,7 @@ pub struct RootFSConfig {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct BaseConfig {
     pub lua_root: Option<PathBuf>,
     pub target_prefix: Option<String>,
