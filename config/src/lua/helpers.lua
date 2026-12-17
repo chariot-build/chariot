@@ -202,3 +202,32 @@ end
 function Tool(tool)
     return pkg_helper("host", tool)
 end
+
+--- Create a Path.
+--- @param path string
+function Path(path)
+    --- @class Path
+    --- @field path string
+    local tbl = {
+        path = path,
+    }
+
+    --- Join path with others.
+    --- @param ... string|Path
+    --- @return Path
+    function tbl:join(...)
+        path = self.path
+        for _, v in ipairs({ ... }) do
+            local s
+            if type(v) == "string" then
+                s = v
+            else
+                s = v.path
+            end
+            path = chariot.concat_paths(path, s)
+        end
+        return { path = path }
+    end
+
+    return tbl
+end
