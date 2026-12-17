@@ -14,7 +14,7 @@ use nix::{
     unistd::{Gid, Uid},
 };
 
-use crate::runtime::runtime_execute_bare;
+use crate::runtime::{Command, runtime_execute_bare};
 
 #[cfg(not(all(target_os = "linux")))]
 compile_error!("Chariot runtime only supports linux.");
@@ -76,6 +76,7 @@ pub enum RuntimeError {
     Fork { errno: Errno },
     WaitPID { errno: Errno },
     InvalidWaitStatus { status: WaitStatus },
+    InvalidCommand,
 }
 
 impl Error for RuntimeError {
@@ -83,7 +84,7 @@ impl Error for RuntimeError {
         match self {
             Self::Read { errno } | Self::Pipe { errno } | Self::Poll { errno } | Self::Fork { errno } | Self::WaitPID { errno } => Some(errno),
             Self::Write { source } => Some(source),
-            Self::InvalidWaitStatus { status: _ } => None,
+            Self::InvalidWaitStatus { .. } | Self::InvalidCommand => None,
         }
     }
 }
@@ -98,6 +99,7 @@ impl Display for RuntimeError {
             RuntimeError::Fork { .. } => write!(f, "Failed to fork"),
             RuntimeError::WaitPID { .. } => write!(f, "WaitPID failed on child fork"),
             RuntimeError::InvalidWaitStatus { .. } => write!(f, "Runtime returned an invalid wait status"),
+            RuntimeError::InvalidCommand => write!(f, "Command is empty or contains a NUL byte"),
         }
     }
 }
@@ -157,6 +159,8 @@ pub fn runtime_execute(
     for (k, v) in environment.iter() {
         default_env.insert(k.as_ref().as_ref(), v.as_ref().as_ref());
     }
+
+    let command = Command::new(args.iter().map(|arg| arg.as_ref()), &default_env)?;
 
     let mut additional_mounts: Vec<Mount> = Vec::new();
 
@@ -228,11 +232,10 @@ pub fn runtime_execute(
         Gid::from_raw(gid),
         cwd.as_ref(),
         final_mounts,
-        default_env,
+        &command,
         network_isolation,
         stdin,
         stdout,
         stderr,
-        args,
     )
 }

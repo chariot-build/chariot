@@ -1,10 +1,12 @@
 use std::{
     collections::HashMap,
-    env,
     ffi::{CString, OsStr, c_uint},
     fs::{File, create_dir_all, metadata, remove_dir, remove_file, write},
     io::{ErrorKind, Write},
-    os::fd::{AsFd, AsRawFd, OwnedFd, RawFd},
+    os::{
+        fd::{AsFd, AsRawFd, OwnedFd, RawFd},
+        unix::ffi::OsStrExt,
+    },
     panic,
     path::{Component, Path, PathBuf},
 };
@@ -18,12 +20,58 @@ use nix::{
     sched::{CloneFlags, unshare},
     sys::wait::{WaitStatus, waitpid},
     unistd::{
-        ForkResult, Gid, Pid, Uid, chdir, dup2_stderr, dup2_stdin, dup2_stdout, execvp, fork, getegid, geteuid, pipe2, pivot_root, read, setgid,
+        ForkResult, Gid, Pid, Uid, chdir, dup2_stderr, dup2_stdin, dup2_stdout, execve, fork, getegid, geteuid, pipe2, pivot_root, read, setgid,
         setuid,
     },
 };
 
 use crate::{Mount, MountKind, RuntimeError, StderrTarget};
+
+pub(crate) struct Command {
+    candidates: Vec<CString>,
+    argv: Vec<CString>,
+    envp: Vec<CString>,
+}
+
+impl Command {
+    pub(crate) fn new<'a>(args: impl IntoIterator<Item = &'a str>, environment: &HashMap<&OsStr, &OsStr>) -> Result<Self, RuntimeError> {
+        let cstring = |bytes: &[u8]| CString::new(bytes).map_err(|_| RuntimeError::InvalidCommand);
+
+        let argv = args.into_iter().map(|arg| cstring(arg.as_bytes())).collect::<Result<Vec<_>, _>>()?;
+        let envp = environment
+            .iter()
+            .map(|(key, value)| cstring(&[key.as_bytes(), b"=", value.as_bytes()].concat()))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let program = argv.first().ok_or(RuntimeError::InvalidCommand)?;
+        let candidates = if program.as_bytes().contains(&b'/') {
+            vec![program.clone()]
+        } else {
+            let search_path = environment.get(OsStr::new("PATH")).map_or(&b""[..], |path| path.as_bytes());
+            search_path
+                .split(|&byte| byte == b':')
+                .map(|dir| {
+                    let dir = if dir.is_empty() { &b"."[..] } else { dir };
+                    cstring(&[dir, b"/", program.as_bytes()].concat())
+                })
+                .collect::<Result<_, _>>()?
+        };
+
+        Ok(Self { candidates, argv, envp })
+    }
+
+    fn exec(&self) -> Errno {
+        let mut error = Errno::ENOENT;
+        for candidate in &self.candidates {
+            match execve(candidate, &self.argv, &self.envp).unwrap_err() {
+                Errno::ENOENT | Errno::ENOTDIR => {}
+                Errno::EACCES => error = Errno::EACCES,
+                errno => return errno,
+            }
+        }
+        error
+    }
+}
 
 enum StderrDest {
     Pipe(OwnedFd),
@@ -132,12 +180,11 @@ pub(super) fn runtime_execute_bare(
     gid: Gid,
     cwd: impl AsRef<Path>,
     mounts: Vec<&Mount>,
-    environment: HashMap<impl AsRef<OsStr>, impl AsRef<OsStr>>,
+    command: &Command,
     network_isolation: bool,
     pipe_stdin: bool,
     stdout: Option<&mut dyn Write>,
     stderr: StderrTarget<'_>,
-    args: Vec<impl AsRef<str>>,
 ) -> Result<i32, RuntimeError> {
     let mut streams = Vec::with_capacity(2);
     let stdout_write = stdout.map(|writer| capture(&mut streams, writer)).transpose()?;
@@ -178,8 +225,7 @@ pub(super) fn runtime_execute_bare(
                 gid,
                 cwd.as_ref(),
                 mounts,
-                environment,
-                args.iter().map(|arg| arg.as_ref().to_string()).collect(),
+                command,
                 pipe_stdin,
                 stdout_fd,
                 stderr_fd,
@@ -195,8 +241,7 @@ fn child(
     gid: Gid,
     cwd: &Path,
     mounts: Vec<&Mount>,
-    environment: HashMap<impl AsRef<OsStr>, impl AsRef<OsStr>>,
-    args: Vec<String>,
+    command: &Command,
     pipe_stdin: bool,
     stdout_fd: Option<OwnedFd>,
     stderr_fd: StderrDest,
@@ -232,17 +277,7 @@ fn child(
 
             panic!("waitpid returned invalid wait status");
         }
-        ForkResult::Child => init(
-            rootfs_path,
-            network_isolation,
-            cwd,
-            mounts,
-            environment,
-            args,
-            pipe_stdin,
-            stdout_fd,
-            stderr_fd,
-        ),
+        ForkResult::Child => init(rootfs_path, network_isolation, cwd, mounts, command, pipe_stdin, stdout_fd, stderr_fd),
     }
 }
 
@@ -251,8 +286,7 @@ fn init(
     network_isolation: bool,
     cwd: &Path,
     mounts: Vec<&Mount>,
-    environment: HashMap<impl AsRef<OsStr>, impl AsRef<OsStr>>,
-    args: Vec<String>,
+    command: &Command,
     pipe_stdin: bool,
     stdout_fd: Option<OwnedFd>,
     stderr_fd: StderrDest,
@@ -374,17 +408,11 @@ fn init(
 
             panic!("waitpid returned invalid wait status");
         }
-        ForkResult::Child => program(environment, args, pipe_stdin, stdout_fd, stderr_fd),
+        ForkResult::Child => program(command, pipe_stdin, stdout_fd, stderr_fd),
     };
 }
 
-fn program(
-    environment: HashMap<impl AsRef<OsStr>, impl AsRef<OsStr>>,
-    args: Vec<String>,
-    pipe_stdin: bool,
-    stdout_fd: Option<OwnedFd>,
-    stderr_fd: StderrDest,
-) -> ! {
+fn program(command: &Command, pipe_stdin: bool, stdout_fd: Option<OwnedFd>, stderr_fd: StderrDest) -> ! {
     panic::set_hook(Box::new(|info| {
         eprintln!(
             "Chariot runtime (program process) panic `{}`",
@@ -418,22 +446,6 @@ fn program(
         }
     }
 
-    for name in env::vars().map(|(name, _)| name).collect::<Vec<_>>() {
-        unsafe {
-            env::remove_var(name);
-        }
-    }
-
-    for (name, value) in environment.iter() {
-        unsafe {
-            env::set_var(name, value);
-        }
-    }
-
-    let exec_result = execvp(
-        &CString::new(args[0].as_str()).unwrap(),
-        &args.iter().map(|a| CString::new(a.as_str()).unwrap()).collect::<Vec<_>>(),
-    );
-
-    panic!("error while executing program: {}", exec_result.unwrap_err());
+    let errno = command.exec();
+    panic!("error while executing program: {errno}");
 }
