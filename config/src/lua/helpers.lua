@@ -213,7 +213,7 @@ function Tool(tool)
     return pkg_helper("host", tool)
 end
 
---- Create a Path.
+--- Create a path object that can be joined with other paths or strings.
 --- @param path string
 function Path(path)
     --- @class Path
@@ -234,7 +234,7 @@ function Path(path)
             else
                 s = v.path
             end
-            path = chariot.concat_paths(path, s)
+            path = chariot.path_join(path, s)
         end
         return { path = path }
     end
