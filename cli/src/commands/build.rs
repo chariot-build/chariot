@@ -1,11 +1,14 @@
+use std::io::sink;
+
 use anyhow::Result;
 use chariot_core::config::package::PackagePlatform;
 
 use crate::{
     args::BuildOptions,
     build::{find_package, prepare_build, run_build},
-    cache::{Cache, prune_store_and_ledger},
+    cache::Cache,
     cli_config::CliConfig,
+    gc::{GcPlan, collect},
     reporter::Reporter,
 };
 
@@ -31,11 +34,8 @@ pub fn run(build_opts: BuildOptions, local_config: &CliConfig) -> Result<()> {
         return Err(err);
     }
 
-    if !local_config.disable_pruning {
-        let live_hashes = cache.1.all_cached_hashes()?;
-        prune_store_and_ledger(&ctx.store, &ctx.ledger, &live_hashes)?;
-        cache.prune_logs(&local_config.logs)?;
-        ctx.build_cache.prune(&cache.1.all_cached_packages()?)?;
+    if local_config.gc.auto() {
+        collect(&GcPlan::from_config(&local_config.gc), &cache, &ctx.rootfs, &mut sink())?;
     }
 
     Ok(())

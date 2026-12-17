@@ -30,14 +30,14 @@ impl Store {
         self.path.join(store_entry_name(category, hash))
     }
 
-    pub fn prune_store(&self, exclude: HashSet<(&str, u128)>) -> Result<(), FileSystemError> {
+    pub fn prune(&self, live: &HashSet<(&str, u128)>) -> Result<usize, FileSystemError> {
         let _store_lock = DirLock::exclusive(&self.path)?;
 
+        let live_names = live.iter().map(|(cat, hash)| store_entry_name(cat, *hash)).collect::<HashSet<_>>();
+
+        let mut removed = 0;
         for entry in dir_entries(&self.path)? {
-            if exclude
-                .iter()
-                .any(|(cat, hash)| entry.file_name().eq(store_entry_name(cat, *hash).as_str()))
-            {
+            if live_names.contains(entry.file_name().to_string_lossy().as_ref()) {
                 continue;
             }
 
@@ -47,9 +47,10 @@ impl Store {
             }?;
 
             force_rm(entry.path())?;
+            removed += 1;
         }
 
-        Ok(())
+        Ok(removed)
     }
 }
 

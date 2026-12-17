@@ -59,9 +59,10 @@ impl Logs {
         }
     }
 
-    pub fn prune(&self, max_age: Option<Duration>, keep: Option<usize>) -> Result<(), FileSystemError> {
+    pub fn prune(&self, max_age: Option<Duration>, keep: Option<usize>) -> Result<usize, FileSystemError> {
         let cutoff = max_age.map(|max_age| format_timestamp(SystemTime::now().checked_sub(max_age).unwrap_or(UNIX_EPOCH)));
 
+        let mut removed = 0;
         let mut grouped: HashMap<(String, String), Vec<LogRun>> = HashMap::new();
         for run in self.all_runs()? {
             grouped.entry((run.key.clone(), run.hash.clone())).or_default().push(run);
@@ -81,14 +82,11 @@ impl Logs {
                 }?;
 
                 force_rm(&run.path)?;
+                removed += 1;
             }
         }
 
-        Ok(())
-    }
-
-    pub fn purge(&self) -> Result<(), FileSystemError> {
-        self.prune(Some(Duration::ZERO), Some(0))
+        Ok(removed)
     }
 
     pub fn all_runs(&self) -> Result<Vec<LogRun>, FileSystemError> {

@@ -60,7 +60,7 @@ impl Ledger {
         entries.collect()
     }
 
-    pub fn prune(&self, exclude: HashSet<(&str, u128)>) -> Result<(), rusqlite::Error> {
+    pub fn prune(&self, live: &HashSet<(&str, u128)>) -> Result<(), rusqlite::Error> {
         let conn = self.0.lock().unwrap();
         let tx = conn.unchecked_transaction()?;
 
@@ -72,7 +72,7 @@ impl Ledger {
         for record in all_records {
             let (category, hash) = record?;
 
-            if exclude.contains(&(category.as_str(), hash)) {
+            if live.contains(&(category.as_str(), hash)) {
                 continue;
             }
 

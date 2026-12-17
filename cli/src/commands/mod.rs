@@ -10,6 +10,7 @@ use crate::{
 pub mod build;
 pub mod cache;
 pub mod exec;
+pub mod gc;
 pub mod install;
 pub mod logs;
 pub mod lookup;
@@ -33,7 +34,9 @@ pub fn run_cli() -> Result<()> {
         MainCommand::Build(build_opts) => commands::build::run(build_opts, &local_config),
         MainCommand::Lsp(lsp_options) => commands::lsp::run(lsp_options, &local_config),
         MainCommand::Exec(exec_options) => commands::exec::run(exec_options, &local_config),
-        MainCommand::Cache(cache_options) => commands::cache::run(cache_options, &local_config),
+        MainCommand::Gc(gc_options) => commands::gc::run_gc(gc_options, &local_config),
+        MainCommand::Purge(purge_options) => commands::gc::run_purge(purge_options),
+        MainCommand::Cache(cache_options) => commands::cache::run(cache_options),
         MainCommand::Rootfs(rootfs_options) => commands::rootfs::run(rootfs_options),
         MainCommand::Support { command } => commands::support::run(command),
     }

@@ -79,12 +79,6 @@ pub fn run(options: RootFSOptions) -> Result<()> {
             })
             .context("failed to get cached package set")?;
         }
-        RootFSCommand::Purge => {
-            let (total, removed, in_use) = rootfs.prune_pkgsets(|_| true)?;
-            println!("purged {removed}/{total} package sets ({in_use} in use, skipped)");
-            rootfs.purge_package_cache(&mut stdout()).context("failed to purge package cache")?;
-            println!("purged package cache");
-        }
     }
 
     Ok(())

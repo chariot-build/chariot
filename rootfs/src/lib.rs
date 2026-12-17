@@ -611,8 +611,11 @@ impl RootFS {
         Ok(exit_code == 0)
     }
 
-    pub fn purge_package_cache(&self, logger: &mut dyn Write) -> Result<(), RootFSPurgePackageCacheError> {
-        let _fs_lock = DirLock::exclusive(self.sub_path(RootFSPath::Fs))?;
+    pub fn purge_package_cache(&self, logger: &mut dyn Write) -> Result<bool, RootFSPurgePackageCacheError> {
+        let _fs_lock = match DirLock::exclusive_noblock(self.sub_path(RootFSPath::Fs)) {
+            result if would_block(&result) => return Ok(false),
+            result => result,
+        }?;
 
         let exit_code = runtime_execute(
             self.sub_path(RootFSPath::Fs),
@@ -634,7 +637,7 @@ impl RootFS {
             return Err(RootFSPurgePackageCacheError::Command);
         }
 
-        Ok(())
+        Ok(true)
     }
 
     fn install_native_package(

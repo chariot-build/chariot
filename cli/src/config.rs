@@ -52,7 +52,7 @@ pub fn resolve_profile(cache: &Cache, config_opts: ConfigOptions, local_config: 
 
     if !cache
         .1
-        .cache_profile(false, &config_opts.arch, &options.iter().collect(), &hashes, &packages)?
+        .cache_profile(false, true, &config_opts.arch, &options.iter().collect(), &hashes, &packages)?
     {
         let ok = config_opts.allow_new_profiles
             || Confirm::new()
@@ -66,7 +66,7 @@ pub fn resolve_profile(cache: &Cache, config_opts: ConfigOptions, local_config: 
 
         cache
             .1
-            .cache_profile(true, &config_opts.arch, &options.iter().collect(), &hashes, &packages)?;
+            .cache_profile(true, true, &config_opts.arch, &options.iter().collect(), &hashes, &packages)?;
     }
 
     Ok(ResolvedProfile {

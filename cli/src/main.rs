@@ -13,6 +13,7 @@ mod cache;
 mod cli_config;
 mod commands;
 mod config;
+mod gc;
 mod reporter;
 mod terminal;
 mod tracer;

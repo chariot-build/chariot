@@ -1,24 +1,20 @@
 use std::{
-    collections::HashSet,
     fs::write,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 use anyhow::{Context, Result, bail};
-use chariot_core::{buildcache::BuildCache, ledger::Ledger, resolve_effective_hashes, store::Store, workdir::WorkDirectoryParent};
+use chariot_core::{buildcache::BuildCache, ledger::Ledger, store::Store, workdir::WorkDirectoryParent};
 use chariot_util::fs::make_path;
 
-use crate::{
-    cache::{db::Database, logs::Logs},
-    cli_config::LogsConfig,
-};
+use crate::cache::{db::Database, logs::Logs};
 
 mod db;
 pub mod logs;
 mod state;
 
-pub const CACHE_VERSION: i64 = 2;
+pub const CACHE_VERSION: i64 = 3;
 
 const CACHE_SUBDIR_STORE: &str = "store";
 const CACHE_SUBDIR_BUILD_CACHE: &str = "builddirs";
@@ -61,14 +57,6 @@ impl Cache {
         Logs::new(self.0.join(CACHE_SUBDIR_LOGS))
     }
 
-    pub fn prune_logs(&self, config: &LogsConfig) -> Result<()> {
-        self.logs().prune(config.max_age(), config.keep()).context("Failed to prune logs")
-    }
-
-    pub fn clear_logs(&self) -> Result<()> {
-        self.logs().purge().context("Failed to purge logs")
-    }
-
     pub fn open_store(&self) -> Result<Store> {
         Store::get(self.0.join(CACHE_SUBDIR_STORE)).context("Failed to get store")
     }
@@ -85,13 +73,4 @@ impl Cache {
         let workdir_parent = WorkDirectoryParent::get(self.0.join(CACHE_SUBDIR_WORKDIRS)).context("Failed to get workdirs")?;
         Ok(Arc::new(workdir_parent))
     }
-}
-
-pub fn prune_store_and_ledger(store: &Store, ledger: &Ledger, live_hashes: &HashSet<(String, u128)>) -> Result<()> {
-    let live_refs: HashSet<(&str, u128)> = live_hashes.iter().map(|(cat, hash)| (cat.as_str(), *hash)).collect();
-    store
-        .prune_store(resolve_effective_hashes(ledger, live_refs.iter().copied())?)
-        .context("Failed to prune store")?;
-    ledger.prune(live_refs).context("Failed to prune ledger")?;
-    Ok(())
 }

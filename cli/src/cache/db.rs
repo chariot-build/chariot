@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::Path,
     sync::Mutex,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use chariot_core::config::package::PackagePlatform;
@@ -22,7 +22,8 @@ impl Database {
             "
             CREATE TABLE IF NOT EXISTS profile (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                arch TEXT NOT NULL
+                arch TEXT NOT NULL,
+                last_used INTEGER NOT NULL
             ) STRICT;
 
             CREATE TABLE IF NOT EXISTS profile_option (
@@ -76,7 +77,7 @@ impl Database {
             return Ok(id);
         }
 
-        tx.execute("INSERT INTO profile (arch) VALUES (?)", [arch])?;
+        tx.execute("INSERT INTO profile (arch, last_used) VALUES (?, ?)", params![arch, unix_now()])?;
         let id = tx.last_insert_rowid();
 
         let mut ins = tx.prepare_cached("INSERT INTO profile_option (profile_id, key, value) VALUES (?, ?, ?)")?;
@@ -90,6 +91,7 @@ impl Database {
     pub fn cache_profile(
         &self,
         create_profile: bool,
+        touch: bool,
         arch: &str,
         options: &HashMap<&String, &String>,
         hashes: &HashSet<(String, u128)>,
@@ -106,6 +108,10 @@ impl Database {
                 None => return Ok(false),
             }
         };
+
+        if touch {
+            tx.execute("UPDATE profile SET last_used = ? WHERE id = ?", params![unix_now(), profile_id])?;
+        }
 
         tx.execute("DELETE FROM cached_hash WHERE profile_id = ?", params![profile_id])?;
         tx.execute("DELETE FROM cached_package WHERE profile_id = ?", params![profile_id])?;
@@ -180,4 +186,20 @@ impl Database {
 
         Ok(profiles)
     }
+
+    pub fn remove_profiles(&self, unused_since: Option<SystemTime>) -> Result<usize, rusqlite::Error> {
+        let conn = self.0.lock().unwrap();
+        match unused_since {
+            None => conn.execute("DELETE FROM profile", []),
+            Some(cutoff) => conn.execute("DELETE FROM profile WHERE last_used < ?", params![unix_seconds(cutoff)]),
+        }
+    }
+}
+
+fn unix_seconds(time: SystemTime) -> i64 {
+    time.duration_since(UNIX_EPOCH).map_or(0, |duration| duration.as_secs() as i64)
+}
+
+fn unix_now() -> i64 {
+    unix_seconds(SystemTime::now())
 }

@@ -28,3 +28,4 @@ dirs = "7.0.0"
 rusqlite.workspace = true
 xxhash-rust.workspace = true
 chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
+serde_ignored = "0.1.14"

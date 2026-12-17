@@ -30,11 +30,12 @@ impl BuildCache {
         self.path.join(format!("{}.{}.{}", platform.to_string(), name, arch))
     }
 
-    pub fn prune(&self, exclude: &HashSet<(PackagePlatform, String)>) -> Result<(), FileSystemError> {
-        let _build_cache_lock = DirLock::exclusive(&self.path);
+    pub fn prune(&self, live: &HashSet<(PackagePlatform, String)>) -> Result<usize, FileSystemError> {
+        let _build_cache_lock = DirLock::exclusive(&self.path)?;
 
+        let mut removed = 0;
         for entry in dir_entries(&self.path)? {
-            if exclude.iter().any(|(platform, name)| {
+            if live.iter().any(|(platform, name)| {
                 entry
                     .file_name()
                     .to_string_lossy()
@@ -49,9 +50,10 @@ impl BuildCache {
             }?;
 
             force_rm(entry.path())?;
+            removed += 1;
         }
 
-        Ok(())
+        Ok(removed)
     }
 }
 

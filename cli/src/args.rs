@@ -57,6 +57,12 @@ pub enum MainCommand {
     #[command(about = "lsp command")]
     Lsp(LspOptions),
 
+    #[command(about = "garbage collect the cache and rootfs according to the gc config")]
+    Gc(GcOptions),
+
+    #[command(about = "delete cached data from the cache and rootfs (everything unless specific targets are given)")]
+    Purge(PurgeOptions),
+
     #[command(about = "cache support commands")]
     Cache(CacheOptions),
 
@@ -68,6 +74,45 @@ pub enum MainCommand {
         #[command(subcommand)]
         command: SupportCommand,
     },
+}
+
+#[derive(Args)]
+pub struct GcOptions {
+    #[arg(long, env = ARG_CACHE_ENV, help = ARG_CACHE_HELP, default_value = DEFAULT_CACHE_PATH)]
+    pub cache: PathBuf,
+
+    #[arg(long, env = ARG_ROOTFS_ENV, help = ARG_ROOTFS_HELP, default_value = DEFAULT_ROOTFS_PATH)]
+    pub rootfs: PathBuf,
+
+    #[arg(long, env = ARG_BASECONFIG_ENV, help = ARG_BASECONFIG_HELP, default_value = DEFAULT_BASE_CONFIG_PATH)]
+    pub base_config: PathBuf,
+}
+
+#[derive(Args)]
+pub struct PurgeOptions {
+    #[arg(long, env = ARG_CACHE_ENV, help = ARG_CACHE_HELP, default_value = DEFAULT_CACHE_PATH)]
+    pub cache: PathBuf,
+
+    #[arg(long, env = ARG_ROOTFS_ENV, help = ARG_ROOTFS_HELP, default_value = DEFAULT_ROOTFS_PATH)]
+    pub rootfs: PathBuf,
+
+    #[arg(long, help = "forget all profiles")]
+    pub profiles: bool,
+
+    #[arg(long, help = "delete all store and ledger entries")]
+    pub store: bool,
+
+    #[arg(long, help = "delete all build directories")]
+    pub build_dirs: bool,
+
+    #[arg(long, help = "delete all logs")]
+    pub logs: bool,
+
+    #[arg(long, help = "delete all package sets")]
+    pub pkgsets: bool,
+
+    #[arg(long, help = "purge the rootfs package manager cache")]
+    pub package_cache: bool,
 }
 
 #[derive(Args)]
@@ -83,15 +128,6 @@ pub struct CacheOptions {
 pub enum CacheCommand {
     #[command(about = "lists all entries in the ledger")]
     ListLedger,
-
-    #[command(about = "deletes all store and ledger entries")]
-    Purge,
-
-    #[command(about = "garbage collect")]
-    Gc {
-        #[arg(long, env = ARG_BASECONFIG_ENV, help = ARG_BASECONFIG_HELP,  default_value = DEFAULT_BASE_CONFIG_PATH)]
-        base_config: PathBuf,
-    },
 }
 
 #[derive(Args)]
@@ -114,7 +150,6 @@ pub enum RootFSCommand {
     Status,
     #[command(subcommand)]
     Pkgset(PkgsetCommand),
-    Purge,
 }
 
 #[derive(Subcommand)]
