@@ -18,7 +18,10 @@ use nix::{
     mount::{MntFlags, MsFlags, mount, umount2},
     poll::{PollFd, PollFlags, PollTimeout, poll},
     sched::{CloneFlags, unshare},
-    sys::wait::{WaitStatus, waitpid},
+    sys::{
+        statvfs::statvfs,
+        wait::{WaitStatus, waitpid},
+    },
     unistd::{
         ForkResult, Gid, Pid, Uid, chdir, dup2_stderr, dup2_stdin, dup2_stdout, execve, fork, getegid, geteuid, pipe2, pivot_root, read, setgid,
         setuid,
@@ -336,9 +339,13 @@ fn ensure_mountpoint(path: &Path, mount: &Mount) {
 }
 
 fn apply_mount(dest: &Path, config: &Mount) {
-    let remount_flags = |read_only: bool| match read_only {
-        true => MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY,
-        false => MsFlags::MS_BIND | MsFlags::MS_REMOUNT,
+    let remount_flags = |read_only: bool| {
+        let locked_flags =
+            MsFlags::MS_NOSUID | MsFlags::MS_NODEV | MsFlags::MS_NOEXEC | MsFlags::MS_NOATIME | MsFlags::MS_NODIRATIME | MsFlags::MS_RELATIME;
+        let current_flags = statvfs(dest).expect("statvfs of mount failed").flags();
+        let mut flags = MsFlags::MS_BIND | MsFlags::MS_REMOUNT | (MsFlags::from_bits_truncate(current_flags.bits()) & locked_flags);
+        flags.set(MsFlags::MS_RDONLY, read_only);
+        flags
     };
 
     match &config.kind {
