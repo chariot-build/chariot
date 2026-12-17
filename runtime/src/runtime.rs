@@ -7,7 +7,6 @@ use std::{
     os::fd::{AsFd, AsRawFd, OwnedFd, RawFd},
     panic,
     path::{Component, Path, PathBuf},
-    process::exit,
 };
 
 use nix::{
@@ -67,6 +66,10 @@ fn close_fd_range(from: c_uint, to: c_uint) {
     // A single syscall, which is what makes this usable after forking from a
     // multithreaded process; walking `/proc/self/fd` would not be.
     unsafe { libc::syscall(libc::SYS_close_range, from, to, 0) };
+}
+
+fn exit(code: i32) -> ! {
+    unsafe { libc::_exit(code) }
 }
 
 pub(super) fn runtime_execute_bare(
