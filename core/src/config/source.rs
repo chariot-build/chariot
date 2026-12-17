@@ -105,12 +105,16 @@ impl Source {
         }
         hasher.digest128()
     }
+
+    pub fn get_full_hash(&self) -> u128 {
+        self.get_prepare_hash(self.get_prepare_base_hash(self.get_patch_hash(self.get_base_hash())))
+    }
 }
 
 impl Hash for Source {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_usize(self.name.len());
         state.write(self.name.as_bytes());
-        state.write_u128(self.get_prepare_hash(self.get_prepare_base_hash(self.get_patch_hash(self.get_base_hash()))));
+        state.write_u128(self.get_full_hash());
     }
 }

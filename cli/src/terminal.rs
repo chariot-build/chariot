@@ -47,8 +47,13 @@ pub struct BarWriter {
 impl BarWriter {
     fn publish(&self, line: &[u8]) {
         let text = sanitize(&String::from_utf8_lossy(line));
-        if !text.trim().is_empty() {
-            self.term.set_bar_message(self.id, text);
+        if text.trim().is_empty() {
+            return;
+        }
+
+        match self.term.is_tty {
+            true => self.term.set_bar_message(self.id, text),
+            false => self.term.println(text),
         }
     }
 }
@@ -58,13 +63,15 @@ impl Write for BarWriter {
         self.buf.extend_from_slice(data);
 
         if let Some(last) = self.buf.iter().rposition(is_terminator) {
-            let newest = self.buf[..last]
+            let mut lines = self.buf[..last]
                 .split(is_terminator)
-                .rev()
-                .find(|line| !line.iter().all(u8::is_ascii_whitespace));
-            if let Some(line) = newest {
-                self.publish(line);
+                .filter(|line| !line.iter().all(u8::is_ascii_whitespace));
+
+            match self.term.is_tty {
+                true => lines.next_back().into_iter().for_each(|line| self.publish(line)),
+                false => lines.for_each(|line| self.publish(line)),
             }
+
             self.buf.drain(..=last);
         }
 
@@ -74,6 +81,10 @@ impl Write for BarWriter {
     fn flush(&mut self) -> io::Result<()> {
         if !self.buf.is_empty() {
             self.publish(&self.buf);
+
+            if !self.term.is_tty {
+                self.buf.clear();
+            }
         }
         Ok(())
     }
@@ -96,24 +107,23 @@ pub struct Terminal {
     is_tty: bool,
 }
 
-impl Default for Terminal {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl Terminal {
-    pub fn new() -> Self {
+    pub fn new(simple: bool) -> Self {
         let term = Term::buffered_stderr();
+
         Self {
             bar_id_counter: Mutex::new(0),
             bars: Mutex::new(BTreeMap::new()),
             logs: Mutex::new(Vec::new()),
             footer: Mutex::new(None),
             lines_drawn: Mutex::new(0),
-            is_tty: term.is_term(),
+            is_tty: !simple && term.is_term(),
             term,
         }
+    }
+
+    pub fn is_tty(&self) -> bool {
+        self.is_tty
     }
 
     pub fn add_bar(&self, prefix: impl Into<String>) -> usize {

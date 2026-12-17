@@ -9,13 +9,16 @@ use anyhow::{Context, Result, bail};
 use chariot_core::{buildcache::BuildCache, ledger::Ledger, resolve_effective_hashes, store::Store, workdir::WorkDirectoryParent};
 use chariot_util::fs::make_path;
 
-use crate::cache::{db::Database, tasklog::prune_logs};
+use crate::{
+    cache::{db::Database, logs::Logs},
+    cli_config::LogsConfig,
+};
 
 mod db;
+pub mod logs;
 mod state;
-pub mod tasklog;
 
-pub const CACHE_VERSION: i64 = 1;
+pub const CACHE_VERSION: i64 = 2;
 
 const CACHE_SUBDIR_STORE: &str = "store";
 const CACHE_SUBDIR_BUILD_CACHE: &str = "builddirs";
@@ -54,12 +57,16 @@ impl Cache {
         ))
     }
 
-    pub fn logs_path(&self) -> PathBuf {
-        self.0.join(CACHE_SUBDIR_LOGS)
+    pub fn logs(&self) -> Logs {
+        Logs::new(self.0.join(CACHE_SUBDIR_LOGS))
     }
 
-    pub fn prune_logs(&self, live_hashes: &HashSet<(String, u128)>) -> Result<()> {
-        prune_logs(self.logs_path(), live_hashes).context("Failed to prune logs")
+    pub fn prune_logs(&self, config: &LogsConfig) -> Result<()> {
+        self.logs().prune(config.max_age(), config.keep()).context("Failed to prune logs")
+    }
+
+    pub fn clear_logs(&self) -> Result<()> {
+        self.logs().purge().context("Failed to purge logs")
     }
 
     pub fn open_store(&self) -> Result<Store> {

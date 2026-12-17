@@ -1,4 +1,4 @@
-use std::{hash::Hash, path::PathBuf, sync::Arc};
+use std::{hash::Hash, path::PathBuf};
 
 use chariot_rootfs::{CachedPkgSet, PkgSet};
 use chariot_runtime::{Mount, MountKind, StderrTarget};
@@ -49,14 +49,19 @@ pub(crate) fn build(
             break 'install store_entry;
         }
 
-        let mut pkgset_logger = tracer.package_step(id, PackageStep::Pkgset);
-        let root_pkgset = PkgSet::new(None, &package.global_env.global_native_packages).map(Arc::new);
-        let pkgset = PkgSet::new(root_pkgset, &package.dependencies.native);
-        let pkgset = CachedPkgSet::get(&ctx.rootfs, pkgset.as_ref(), &mut pkgset_logger)?;
+        let pkgset = CachedPkgSet::get(
+            &ctx.rootfs,
+            PkgSet::new(
+                PkgSet::new(None, &package.global_env.global_native_packages),
+                &package.dependencies.native,
+            )
+            .as_deref(),
+            &|hash| tracer.pkgset(id, hash),
+        )?;
 
         let exec_env = ExecEnv::assemble(
             ctx,
-            || tracer.package_step(id, PackageStep::InstallPackage),
+            || tracer.package_step(id, PackageStep::InstallDependencies),
             pkgset,
             source,
             sources,

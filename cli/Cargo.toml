@@ -16,7 +16,6 @@ chariot_core.workspace = true
 chariot_rootfs.workspace = true
 chariot_runtime.workspace = true
 anyhow = "1.0.103"
-log = "0.4.33"
 nix = { workspace = true, features = ["signal"] }
 clap = { version = "4.6.7", features = ["derive", "env"] }
 clap_complete = "4.6.11"
@@ -27,3 +26,5 @@ serde_json.workspace = true
 console = "0.16.6"
 dirs = "7.0.0"
 rusqlite.workspace = true
+xxhash-rust.workspace = true
+chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }

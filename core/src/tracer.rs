@@ -4,8 +4,7 @@ use crate::graph::{TaskId, TaskKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PackageStep {
-    Pkgset,
-    InstallPackage,
+    InstallDependencies,
     Configure,
     Build,
     Install,
@@ -16,12 +15,7 @@ pub enum PackageStep {
 pub enum SourceStep {
     FetchBase,
     Patch,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum PrepareStep {
-    Pkgset,
-    InstallPackage,
+    PrepareInstallDependencies,
     Prepare,
 }
 
@@ -41,9 +35,9 @@ pub trait Tracer: Send + Sync {
     #[allow(unused_variables)]
     fn task_status(&self, id: TaskId, status: TaskStatus) {}
 
+    fn pkgset(&self, id: TaskId, hash: u128) -> Box<dyn Write>;
+
     fn package_step(&self, id: TaskId, step: PackageStep) -> Box<dyn Write>;
 
     fn source_step(&self, id: TaskId, step: SourceStep) -> Box<dyn Write>;
-
-    fn prepare_step(&self, id: TaskId, step: PrepareStep) -> Box<dyn Write>;
 }

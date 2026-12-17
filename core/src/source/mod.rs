@@ -1,4 +1,4 @@
-use std::{collections::HashMap, hash::Hash, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, hash::Hash, path::PathBuf};
 
 use chariot_rootfs::{CachedPkgSet, PkgSet};
 use chariot_runtime::{
@@ -20,7 +20,7 @@ use crate::{
     graph::TaskId,
     source::{archive::fetch_archive, git::fetch_git_repository},
     store::StoreEntry,
-    tracer::{PrepareStep, SourceStep, TaskStatus, Tracer},
+    tracer::{SourceStep, TaskStatus, Tracer},
     workdir::WorkDirectory,
 };
 
@@ -146,14 +146,19 @@ pub(crate) fn fetch(
         });
     }
 
-    let mut pkgset_logger = tracer.prepare_step(id, PrepareStep::Pkgset);
-    let root_pkgset = PkgSet::new(None, &prepare.global_env.global_native_packages).map(Arc::new);
-    let pkgset = PkgSet::new(root_pkgset, &prepare.dependencies.native);
-    let pkgset = CachedPkgSet::get(&ctx.rootfs, pkgset.as_ref(), &mut pkgset_logger)?;
+    let pkgset = CachedPkgSet::get(
+        &ctx.rootfs,
+        PkgSet::new(
+            PkgSet::new(None, &prepare.global_env.global_native_packages),
+            &prepare.dependencies.native,
+        )
+        .as_deref(),
+        &|hash| tracer.pkgset(id, hash),
+    )?;
 
     let exec_env = ExecEnv::assemble(
         ctx,
-        || tracer.prepare_step(id, PrepareStep::InstallPackage),
+        || tracer.source_step(id, SourceStep::PrepareInstallDependencies),
         pkgset,
         None,
         sources,
@@ -176,7 +181,7 @@ pub(crate) fn fetch(
             let overlay_work_directory = WorkDirectory::create(&ctx.workdir_parent)?;
             let work_directory = WorkDirectory::create(&ctx.workdir_parent)?;
 
-            let mut logger = tracer.prepare_step(id, PrepareStep::Prepare);
+            let mut logger = tracer.source_step(id, SourceStep::Prepare);
             let exit_code = exec_env.exec(
                 "/chariot/source",
                 vec![&Mount {

@@ -6,6 +6,8 @@ use chariot_rootfs::DEFAULT_MANIFESTS_URL;
 use clap::{Args, Parser, Subcommand, ValueEnum, value_parser};
 use clap_complete::Shell;
 
+use crate::reporter::LogKind;
+
 const DEFAULT_CACHE_PATH: &str = ".chariot-cache";
 const DEFAULT_ROOTFS_PATH: &str = ".chariot-rootfs";
 
@@ -45,6 +47,9 @@ pub enum MainCommand {
 
     #[command(about = "check whether a package or tool is already present in the store")]
     Lookup(LookupOptions),
+
+    #[command(about = "list recent runs or print the logs of a package, tool, source, rootfs or package set")]
+    Logs(LogsOptions),
 
     #[command(about = "build package(s) without installing them")]
     Build(BuildOptions),
@@ -136,7 +141,7 @@ pub enum SupportCommand {
     Licenses,
 }
 
-#[derive(Args)]
+#[derive(Args, Clone)]
 pub struct ConfigOptions {
     #[arg(long, env = ARG_CACHE_ENV, help = ARG_CACHE_HELP, default_value = DEFAULT_CACHE_PATH)]
     pub cache: PathBuf,
@@ -169,6 +174,12 @@ pub struct CommonBuildOptions {
         default_value_t = available_parallelism().unwrap()
     )]
     pub parallelism: NonZero<usize>,
+
+    #[arg(
+        long,
+        help = "report progress as plain log lines instead of drawing progress bars, the default when stderr is not a terminal"
+    )]
+    pub simple_output: bool,
 }
 
 #[derive(Args)]
@@ -300,6 +311,39 @@ pub struct LspOptions {
 
     #[arg(help = "the package to run the lsp for")]
     pub package: String,
+}
+
+#[derive(Args)]
+pub struct LogsOptions {
+    #[command(flatten)]
+    pub config_opts: ConfigOptions,
+
+    #[arg(help = "package, tool, source, rootfs version or package set hash to show the logs of, recent runs are listed when omitted")]
+    pub name: Option<String>,
+
+    #[arg(help = "only show the log of this step")]
+    pub step: Option<String>,
+
+    #[arg(short, long, value_enum, help = "only consider logs of this kind")]
+    pub kind: Option<LogKind>,
+
+    #[arg(short, long, help = "list runs instead of printing their logs")]
+    pub list: bool,
+
+    #[arg(short, long, value_name = "N", value_parser = value_parser!(u64).range(1..), help = "print the logs of the n-th most recent run, 1 being the latest")]
+    pub run: Option<u64>,
+
+    #[arg(short = 'n', long, value_name = "LINES", help = "only print the last lines of each log")]
+    pub tail: Option<usize>,
+
+    #[arg(short, long, help = "print the paths of logs instead of their contents")]
+    pub path: bool,
+
+    #[arg(short, long, help = "list every run instead of only the most recent ones")]
+    pub all: bool,
+
+    #[arg(long, help = "never pipe output through a pager")]
+    pub no_pager: bool,
 }
 
 #[derive(Args)]

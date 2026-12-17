@@ -25,6 +25,12 @@
                         lld
                         sqlitebrowser
                     ];
+
+                    buildInputs = with pkgs; [
+                        aws-lc
+                        sqlite
+                        zstd
+                    ];
                 };
             });
 

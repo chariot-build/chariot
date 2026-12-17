@@ -50,14 +50,21 @@ pub struct PkgSet {
 }
 
 impl PkgSet {
-    pub fn new(base: Option<Arc<PkgSet>>, packages: &BTreeSet<impl AsRef<str>>) -> Option<Self> {
+    pub fn new(base: Option<Arc<PkgSet>>, packages: &BTreeSet<impl AsRef<str>>) -> Option<Arc<Self>> {
         if packages.is_empty() {
-            return base.map(Arc::unwrap_or_clone);
+            return base;
         }
 
-        Some(Self {
+        Some(Arc::new(Self {
             base,
             packages: packages.iter().map(|pkg| pkg.as_ref().to_string()).collect(),
+        }))
+    }
+
+    pub fn new_single(package: impl AsRef<str>) -> Arc<Self> {
+        Arc::new(Self {
+            base: None,
+            packages: BTreeSet::from([package.as_ref().to_string()]),
         })
     }
 
@@ -97,7 +104,7 @@ pub struct CachedPkgSet {
 }
 
 impl CachedPkgSet {
-    pub fn get(rootfs: &Arc<RootFS>, pkgset: Option<&PkgSet>, logger: &mut dyn Write) -> Result<Option<Arc<Self>>, GetPkgSetError> {
+    pub fn get(rootfs: &Arc<RootFS>, pkgset: Option<&PkgSet>, logger: &dyn Fn(u128) -> Box<dyn Write>) -> Result<Option<Arc<Self>>, GetPkgSetError> {
         let pkgset = match pkgset {
             None => return Ok(None),
             Some(pkgset) => pkgset,
@@ -150,10 +157,12 @@ impl CachedPkgSet {
         let overlay_path = rootfs.sub_path(RootFSPath::PackageSetOverlay(hash));
 
         if record.state != PkgSetState::Installed {
+            let mut logger = logger(hash);
+
             {
                 let _rootfs_lock = DirLock::exclusive(rootfs.sub_path(RootFSPath::Fs))?;
                 for pkg in &pkgset.packages {
-                    if !rootfs.download_native_package(pkg, logger)? {
+                    if !rootfs.download_native_package(pkg, &mut logger)? {
                         return Err(GetPkgSetError::DownloadPackageError { name: pkg.to_string() });
                     }
                 }
@@ -167,7 +176,7 @@ impl CachedPkgSet {
             force_rm_contents(&workdir_path, None)?;
 
             for pkg in &pkgset.packages {
-                if !rootfs.install_native_package(base.as_deref(), &overlay_path, &workdir_path, pkg, logger)? {
+                if !rootfs.install_native_package(base.as_deref(), &overlay_path, &workdir_path, pkg, &mut logger)? {
                     return Err(GetPkgSetError::InstallPackageError { name: pkg.to_string() });
                 }
             }

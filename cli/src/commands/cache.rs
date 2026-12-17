@@ -2,7 +2,6 @@ use std::collections::HashSet;
 
 use anyhow::{Context, Result};
 use chariot_core::{collect_all_hashes, workdir::WorkDirectory};
-use log::info;
 
 use crate::{
     args::{CacheCommand, CacheOptions},
@@ -23,7 +22,7 @@ pub fn run(options: CacheOptions, local_config: &CliConfig) -> Result<()> {
 
             store.prune_store(HashSet::new()).context("Failed to purge store")?;
             ledger.prune(HashSet::new()).context("Failed to purge ledger")?;
-            cache.prune_logs(&HashSet::new()).context("Failed to purge logs")?;
+            cache.clear_logs()?;
         }
         CacheCommand::Gc {
             base_config: base_config_path,
@@ -56,22 +55,22 @@ pub fn run(options: CacheOptions, local_config: &CliConfig) -> Result<()> {
 
             let live_hashes = cache.1.all_cached_hashes()?;
             prune_store_and_ledger(&store, &ledger, &live_hashes)?;
-            cache.prune_logs(&live_hashes)?;
+            cache.prune_logs(&local_config.logs)?;
         }
         CacheCommand::ListLedger => {
             let ledger = cache.open_ledger()?;
             let records = ledger.list().context("Failed to list ledger records")?;
             let max_category_length = records.iter().map(|(cat, ..)| cat.len()).max().unwrap_or(0).max(8);
-            info!(
+            println!(
                 "{:<cat_width$} {:<32} {:<32}",
                 "category",
                 "input_hash",
                 "effective_hash",
                 cat_width = max_category_length
             );
-            info!("{}", "-".repeat(max_category_length + 66));
+            println!("{}", "-".repeat(max_category_length + 66));
             for (category, hash, effective_hash) in records {
-                info!(
+                println!(
                     "{:<cat_width$} {:<32x} {:<32x}",
                     category,
                     hash,

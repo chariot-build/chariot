@@ -2,6 +2,7 @@ use std::{
     collections::HashMap,
     fs::{exists, read_to_string},
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 use anyhow::Result;
@@ -12,6 +13,7 @@ use crate::args::LocalConfigFormat;
 
 const DEFAULT_TOML_PATH: &str = ".chariot.toml";
 const DEFAULT_JSON_PATH: &str = ".chariot.json";
+const DEFAULT_LOGS_KEEP: usize = 1;
 
 #[derive(Deserialize, Clone)]
 #[serde(untagged)]
@@ -35,12 +37,33 @@ pub struct PackageConfig {
 }
 
 #[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct LogsConfig {
+    pub keep: Option<usize>,
+    pub max_age_days: Option<u64>,
+}
+
+impl LogsConfig {
+    pub fn max_age(&self) -> Option<Duration> {
+        self.max_age_days.map(|days| Duration::from_secs(days * 24 * 60 * 60))
+    }
+
+    pub fn keep(&self) -> Option<usize> {
+        match (self.keep, self.max_age_days) {
+            (None, None) => Some(DEFAULT_LOGS_KEEP),
+            (keep, _) => keep,
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct CliConfig {
     pub pkgs: HashMap<String, PackageConfig>,
     pub tools: HashMap<String, PackageConfig>,
     pub source_overrides: HashMap<String, OverrideConfig>,
     pub disable_pruning: bool,
+    pub logs: LogsConfig,
 }
 
 impl CliConfig {

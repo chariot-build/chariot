@@ -2,7 +2,6 @@ use std::{collections::BTreeSet, io::stdout, sync::Arc};
 
 use anyhow::{Context, Result, bail};
 use chariot_rootfs::{CachedPkgSet, ManifestFetchSpec, PkgSet, PkgSetState, RootFS};
-use log::info;
 
 use crate::args::{PkgsetCommand, RootFSCommand, RootFSOptions};
 
@@ -15,7 +14,7 @@ pub fn run(options: RootFSOptions) -> Result<()> {
     if let RootFSCommand::Init { url, version, hash } = command {
         let spec = ManifestFetchSpec { url, version, hash };
         RootFS::init(&rootfs_path, &spec, &mut stdout())?;
-        info!("rootfs initialized at {}", rootfs_path.display());
+        println!("rootfs initialized at {}", rootfs_path.display());
         return Ok(());
     }
 
@@ -30,19 +29,19 @@ pub fn run(options: RootFSOptions) -> Result<()> {
         RootFSCommand::Init { .. } => {}
         RootFSCommand::Status => {
             let spec = rootfs.get_manifest_spec();
-            info!("path:    {}", rootfs_path.display());
-            info!("url:     {}", spec.url);
-            info!("version: {}", spec.version);
-            info!("hash:    {}", spec.hash);
+            println!("path:    {}", rootfs_path.display());
+            println!("url:     {}", spec.url);
+            println!("version: {}", spec.version);
+            println!("hash:    {}", spec.hash);
         }
         RootFSCommand::Pkgset(PkgsetCommand::List) => {
             let pkgsets = rootfs.list_pkgsets()?;
             if pkgsets.is_empty() {
-                info!("no cached package sets");
+                println!("no cached package sets");
                 return Ok(());
             }
-            info!("{:<14} {:<12} {:<14} {:<6} {:<12} packages", "id", "state", "base", "depth", "size");
-            info!("{}", "-".repeat(76));
+            println!("{:<14} {:<12} {:<14} {:<6} {:<12} packages", "id", "state", "base", "depth", "size");
+            println!("{}", "-".repeat(76));
 
             for ps in &pkgsets {
                 let mut depth = 0;
@@ -59,7 +58,7 @@ pub fn run(options: RootFSOptions) -> Result<()> {
                     base = record.base;
                 }
 
-                info!(
+                println!(
                     "{:<14} {:<12} {:<14} {:<6} {:<12} {}",
                     abbreviate_hash(ps.hash),
                     match ps.state {
@@ -75,12 +74,14 @@ pub fn run(options: RootFSOptions) -> Result<()> {
             }
         }
         RootFSCommand::Pkgset(PkgsetCommand::Cache { packages }) => {
-            CachedPkgSet::get(&rootfs, PkgSet::new(None, &BTreeSet::from_iter(packages.iter())).as_ref(), &mut stdout())
-                .context("failed to get cached package set")?;
+            CachedPkgSet::get(&rootfs, PkgSet::new(None, &BTreeSet::from_iter(packages.iter())).as_deref(), &|_| {
+                Box::new(stdout())
+            })
+            .context("failed to get cached package set")?;
         }
         RootFSCommand::Purge => {
             let (total, removed, in_use) = rootfs.prune_pkgsets(|_| true)?;
-            info!("purged {removed}/{total} package sets ({in_use} in use, skipped)");
+            println!("purged {removed}/{total} package sets ({in_use} in use, skipped)");
         }
     }
 

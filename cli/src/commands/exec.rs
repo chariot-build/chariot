@@ -3,7 +3,6 @@ use std::{
     io::{stderr, stdout},
     path::PathBuf,
     sync::Arc,
-    time::Duration,
 };
 
 use anyhow::{Context, Result};
@@ -26,18 +25,17 @@ use crate::{
     build::{find_package, prepare_build, run_build},
     cache::Cache,
     cli_config::CliConfig,
-    terminal::Terminal,
-    tracer::CliTracer,
+    reporter::{Activity, Reporter},
 };
 
-pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
-    let terminal = Arc::new(Terminal::new());
-    let render_handle = terminal.spawn_renderer(Duration::from_millis(100));
+const EXEC_ENV_INSTALL_STEP: &str = "install-dependencies";
 
+pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
     let cache = Cache::get(&exec_options.common_build_opts.config_opts.cache)?;
+    let (reporter, render_handle) = Reporter::new(exec_options.common_build_opts.simple_output, cache.logs().start_run());
 
     let mode = exec_options.execution_opts.failure_mode();
-    let (ctx, config, _local_sources_workdir) = prepare_build(&cache, exec_options.common_build_opts, local_config, Some(&terminal))?;
+    let (ctx, config, _local_sources_workdir) = prepare_build(&cache, exec_options.common_build_opts, local_config, &reporter)?;
 
     let mut packages = exec_options
         .pkg
@@ -57,13 +55,20 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
         .map(|name| find_package(&config, PackagePlatform::Target, name).with_context(|| format!("Failed to resolve build_env package `{}`", name)))
         .transpose()?;
 
-    let native_pkgs: BTreeSet<&str> = exec_options
+    let native_pkgs: BTreeSet<String> = exec_options
         .native_pkg
         .iter()
-        .map(String::as_str)
-        .chain(build_env_pkg.iter().flat_map(|pkg| pkg.dependencies.native.iter().map(String::as_str)))
+        .cloned()
+        .chain(build_env_pkg.iter().flat_map(|pkg| pkg.dependencies.native.iter().cloned()))
         .collect();
-    let pkgset = CachedPkgSet::get(&ctx.rootfs, PkgSet::new(None, &native_pkgs).as_ref(), &mut stderr())?;
+
+    let pkgset = reporter.activity(
+        Activity {
+            label: String::from("exec environment package set"),
+            log: None,
+        },
+        |id| CachedPkgSet::get(&ctx.rootfs, PkgSet::new(None, &native_pkgs).as_deref(), &|hash| reporter.pkgset(id, hash)),
+    )?;
 
     if let Some(pkg) = build_env_pkg {
         for dep in &pkg.dependencies.packages {
@@ -80,7 +85,7 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
 
     let manager = match run_build(
         &ctx,
-        Arc::new(CliTracer::new(terminal.clone(), cache.logs_path())),
+        reporter.clone(),
         &packages.iter().chain(tools.iter()).copied().collect::<Vec<_>>(),
         &source_deps,
         mode,
@@ -109,16 +114,24 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
         work_directory: mountpoint_overlay_work_path,
     };
 
-    let exec_env = ExecEnv::assemble(
-        &ctx,
-        || Box::new(stderr()),
-        pkgset,
-        source,
-        &sources,
-        &target_packages,
-        &host_tools,
-        false,
-        Some(mountpoint_overlay),
+    let exec_env = reporter.activity(
+        Activity {
+            label: String::from("exec environment"),
+            log: None,
+        },
+        |id| {
+            ExecEnv::assemble(
+                &ctx,
+                || reporter.step(id, EXEC_ENV_INSTALL_STEP),
+                pkgset,
+                source,
+                &sources,
+                &target_packages,
+                &host_tools,
+                false,
+                Some(mountpoint_overlay),
+            )
+        },
     )?;
 
     let mut mounts = exec_options

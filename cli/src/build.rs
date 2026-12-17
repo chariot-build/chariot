@@ -1,6 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    io::{Write, stderr},
+    collections::{HashMap, HashSet},
     sync::Arc,
 };
 
@@ -15,21 +14,22 @@ use chariot_core::{
     executor::{BuildManager, FailureMode},
     graph::BuildGraphBuilder,
     jobserver::JobServer,
-    tracer::Tracer,
     workdir::WorkDirectory,
 };
 use chariot_rootfs::{CachedPkgSet, DEFAULT_MANIFESTS_URL, ManifestFetchSpec, PkgSet, RootFS, RootFSGetError, RootFSInitError};
 use chariot_util::fs::force_rm_contents;
 use dialoguer::Confirm;
-use log::warn;
 
 use crate::{
     args::CommonBuildOptions,
     cache::Cache,
     cli_config::CliConfig,
     config::{ResolvedProfile, resolve_profile},
-    terminal::Terminal,
+    reporter::{Activity, LogRef, Reporter},
+    tracer::TaskTracer,
 };
+
+const ROOTFS_INIT_STEP: &str = "init";
 
 pub fn find_package<'a>(config: &'a Config, platform: PackagePlatform, name: &str) -> Result<&'a Arc<Package>> {
     config
@@ -41,7 +41,7 @@ pub fn find_package<'a>(config: &'a Config, platform: PackagePlatform, name: &st
 
 pub fn run_build<'a>(
     ctx: &'a CoreContext,
-    tracer: Arc<dyn Tracer>,
+    reporter: Arc<Reporter>,
     root_packages: &[&Arc<Package>],
     root_sources: &[&Arc<Source>],
     failure_mode: FailureMode,
@@ -55,7 +55,7 @@ pub fn run_build<'a>(
     }
     let graph = builder.finish();
 
-    let manager = BuildManager::new(ctx, graph, tracer);
+    let manager = BuildManager::new(ctx, graph, Arc::new(TaskTracer::new(reporter)));
     let report = manager.execute(failure_mode);
     if !report.is_success() {
         bail!(
@@ -72,7 +72,7 @@ pub fn prepare_build(
     cache: &Cache,
     build_opts: CommonBuildOptions,
     local_config: &CliConfig,
-    terminal: Option<&Arc<Terminal>>,
+    reporter: &Reporter,
 ) -> Result<(CoreContext, Config, WorkDirectory)> {
     let ResolvedProfile {
         workdir_parent,
@@ -83,7 +83,7 @@ pub fn prepare_build(
 
     let existing_rootfs = match RootFS::get(&build_opts.rootfs) {
         Err(RootFSGetError::RootFSVersionMismatch { expected, found }) => {
-            warn!("Rootfs version `{found}` is outdated (expected `{expected}`), reinitializing");
+            reporter.warn(&format!("Rootfs version `{found}` is outdated (expected `{expected}`), reinitializing"));
             None
         }
         result => result.context("Failed to get rootfs")?,
@@ -91,34 +91,28 @@ pub fn prepare_build(
 
     let rootfs = Arc::new(match existing_rootfs {
         None => {
-            let (bar, writer): (Option<usize>, &mut dyn Write) = match terminal {
-                Some(terminal) => {
-                    let bar = terminal.add_bar(format!("Initializing rootfs `{}`", base_config.rootfs.version));
-
-                    terminal.set_bar_message(bar, "Downloading...");
-
-                    (Some(bar), &mut terminal.get_bar_writer(bar))
-                }
-                None => (None, &mut stderr()),
-            };
-
-            let manifest_spec = ManifestFetchSpec {
+            let spec = ManifestFetchSpec {
                 url: base_config.rootfs.url.unwrap_or(String::from(DEFAULT_MANIFESTS_URL)),
-                version: base_config.rootfs.version.clone(),
+                version: base_config.rootfs.version,
                 hash: base_config.rootfs.hash.clone(),
             };
-            let rootfs = match RootFS::init(&build_opts.rootfs, &manifest_spec, writer) {
-                Err(RootFSInitError::NotEmpty(path)) => {
-                    if let Some(terminal) = terminal
-                        && let Some(bar) = bar
-                    {
-                        terminal.remove_bar(bar);
-                    }
 
+            let init = |spec: &ManifestFetchSpec| {
+                reporter.activity(
+                    Activity {
+                        label: format!("rootfs {}", spec.version),
+                        log: Some(LogRef::rootfs(spec)),
+                    },
+                    |id| RootFS::init(&build_opts.rootfs, spec, &mut reporter.step(id, ROOTFS_INIT_STEP)),
+                )
+            };
+
+            match init(&spec) {
+                Err(RootFSInitError::NotEmpty(path)) => {
                     let ok = Confirm::new()
-                            .default(false)
-                            .with_prompt(format!("RootFS is not empty. It must be wiped before RootFS can be initialized. Proceed? (BEWARE THIS WILL DELETE EVERYTHING IN `{}`)", path.display()))
-                            .interact()?;
+                        .default(false)
+                        .with_prompt(format!("RootFS is not empty. It must be wiped before RootFS can be initialized. Proceed? (BEWARE THIS WILL DELETE EVERYTHING IN `{}`)", path.display()))
+                        .interact()?;
 
                     if !ok {
                         bail!("Failed to initialize rootfs. The directory is not empty.");
@@ -126,39 +120,11 @@ pub fn prepare_build(
 
                     force_rm_contents(path, None).context("Failed to wipe rootfs directory")?;
 
-                    let (bar, writer): (Option<usize>, &mut dyn Write) = match terminal {
-                        Some(terminal) => {
-                            let bar = terminal.add_bar(format!("Initializing rootfs `{}`", base_config.rootfs.version));
-
-                            terminal.set_bar_message(bar, "Downloading...");
-
-                            (Some(bar), &mut terminal.get_bar_writer(bar))
-                        }
-                        None => (None, &mut stderr()),
-                    };
-
-                    let result = RootFS::init(&build_opts.rootfs, &manifest_spec, writer);
-
-                    if let Some(terminal) = terminal
-                        && let Some(bar) = bar
-                    {
-                        terminal.remove_bar(bar);
-                    }
-
-                    result
+                    init(&spec)
                 }
-                result => {
-                    if let Some(terminal) = terminal
-                        && let Some(bar) = bar
-                    {
-                        terminal.remove_bar(bar);
-                    }
-
-                    result
-                }
-            }.context("Failed to initialize rootfs")?;
-
-            rootfs
+                result => result,
+            }
+            .context("Failed to initialize rootfs")?
         }
         Some(rootfs) => {
             let hash = &rootfs.get_manifest_spec().hash;
@@ -176,7 +142,7 @@ pub fn prepare_build(
             }
 
             if !version_match {
-                warn!("Suspicious rootfs, version mismatch but hashes match")
+                reporter.warn("Suspicious rootfs, version mismatch but hashes match");
             }
 
             if !hash_match {
@@ -191,31 +157,27 @@ pub fn prepare_build(
     let ledger = Arc::new(cache.open_ledger()?);
     let build_cache = Arc::new(cache.open_build_cache()?);
 
-    let mut binary_to_pkgset: HashMap<&str, Option<Arc<CachedPkgSet>>> = HashMap::new();
-    for binary in ["bsdtar", "unzip", "git", "patch", "sha256sum", "wget"] {
-        let Some(pkg) = rootfs.lookup_package_of_binary(binary) else {
-            bail!("This rootfs manifest is missing a required package mapping for the `{}` binary", binary);
-        };
+    let mut binary_to_pkgset = reporter.activity(
+        Activity {
+            label: String::from("rootfs tool package sets"),
+            log: None,
+        },
+        |id| {
+            let mut pkgsets: HashMap<&str, Option<Arc<CachedPkgSet>>> = HashMap::new();
+            for binary in ["bsdtar", "unzip", "git", "patch", "sha256sum", "wget"] {
+                let Some(pkg) = rootfs.lookup_package_of_binary(binary) else {
+                    bail!("This rootfs manifest is missing a required package mapping for the `{}` binary", binary);
+                };
 
-        let (bar, writer): (Option<usize>, &mut dyn Write) = match terminal {
-            Some(terminal) => {
-                let bar = terminal.add_bar(format!("Fetching {} package set", pkg));
-                (Some(bar), &mut terminal.get_bar_writer(bar))
+                pkgsets.insert(
+                    binary,
+                    CachedPkgSet::get(&rootfs, Some(&PkgSet::new_single(pkg)), &|hash| reporter.pkgset(id, hash))?,
+                );
             }
-            None => (None, &mut stderr()),
-        };
 
-        binary_to_pkgset.insert(
-            binary,
-            CachedPkgSet::get(&rootfs, PkgSet::new(None, &BTreeSet::from([pkg])).as_ref(), writer)?,
-        );
-
-        if let Some(terminal) = terminal
-            && let Some(bar) = bar
-        {
-            terminal.remove_bar(bar);
-        }
-    }
+            Ok(pkgsets)
+        },
+    )?;
 
     let mut build_cache_enabled = HashSet::new();
     for (platform, name, pkg) in local_config

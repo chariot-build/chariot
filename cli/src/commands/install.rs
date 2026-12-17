@@ -1,4 +1,4 @@
-use std::{io::stdout, path::Path, sync::Arc, time::Duration};
+use std::{io::stdout, path::Path};
 
 use anyhow::Result;
 use chariot_core::{
@@ -12,18 +12,15 @@ use crate::{
     build::{find_package, prepare_build, run_build},
     cache::{Cache, prune_store_and_ledger},
     cli_config::CliConfig,
-    terminal::Terminal,
-    tracer::CliTracer,
+    reporter::Reporter,
 };
 
 pub fn run(install_opts: InstallOptions, local_config: &CliConfig) -> Result<()> {
-    let terminal = Arc::new(Terminal::new());
-    let render_handle = terminal.spawn_renderer(Duration::from_millis(100));
-
     let cache = Cache::get(&install_opts.common_build_opts.config_opts.cache)?;
+    let (reporter, render_handle) = Reporter::new(install_opts.common_build_opts.simple_output, cache.logs().start_run());
 
     let mode = install_opts.execution_opts.failure_mode();
-    let (ctx, config, _local_sources_workdir) = prepare_build(&cache, install_opts.common_build_opts, local_config, Some(&terminal))?;
+    let (ctx, config, _local_sources_workdir) = prepare_build(&cache, install_opts.common_build_opts, local_config, &reporter)?;
 
     let platform = if install_opts.tool {
         PackagePlatform::Host
@@ -35,16 +32,7 @@ pub fn run(install_opts: InstallOptions, local_config: &CliConfig) -> Result<()>
         selected_packages.push(find_package(&config, platform, name)?);
     }
 
-    let manager = match run_build(
-        &ctx,
-        Arc::new(CliTracer::new(terminal.clone(), cache.logs_path())),
-        &selected_packages,
-        &[],
-        mode,
-    ) {
-        Ok(manager) => manager,
-        Err(err) => return Err(err),
-    };
+    let manager = run_build(&ctx, reporter, &selected_packages, &[], mode)?;
 
     drop(render_handle);
 
@@ -79,7 +67,7 @@ pub fn run(install_opts: InstallOptions, local_config: &CliConfig) -> Result<()>
     if !local_config.disable_pruning {
         let live_hashes = cache.1.all_cached_hashes()?;
         prune_store_and_ledger(&ctx.store, &ctx.ledger, &live_hashes)?;
-        cache.prune_logs(&live_hashes)?;
+        cache.prune_logs(&local_config.logs)?;
         ctx.build_cache.prune(&cache.1.all_cached_packages()?)?;
     }
 

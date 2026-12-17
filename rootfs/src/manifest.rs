@@ -22,7 +22,7 @@ pub const PLACEHOLDER_ROOT_PACKAGES: &str = "@ROOT_PACKAGES@";
 pub const PLACEHOLDER_PACKAGE: &str = "@PACKAGE@";
 const MANIFEST_KEY_VERSION: &str = "manifest_version";
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Hash, Deserialize, Serialize)]
 pub struct ManifestFetchSpec {
     pub url: String,
     pub version: String,

@@ -5,7 +5,6 @@ use chariot_config::lua::{EMBEDDED_LUA_FILE_BUILTINS, EMBEDDED_LUA_FILE_HELPERS,
 use chariot_util::fs::make_path;
 use clap::CommandFactory;
 use clap_complete::generate;
-use log::info;
 use serde_json::json;
 
 use crate::args::{ChariotOptions, SupportCommand};
@@ -21,7 +20,7 @@ pub fn run(command: SupportCommand) -> Result<()> {
             Ok(())
         }
         SupportCommand::Licenses => {
-            info!("Chariot license and third party notices\n{}\n{}", LICENSE, THIRD_PARTY);
+            println!("Chariot license and third party notices\n{}\n{}", LICENSE, THIRD_PARTY);
             Ok(())
         }
     }
@@ -66,7 +65,7 @@ fn setup_lua_lsp(support_dir: &Path) -> Result<()> {
     )
     .context("Failed to write .luarc.json")?;
 
-    info!("Generated `.luarc.json` and `{}`", support_dir.display());
+    println!("Generated `.luarc.json` and `{}`", support_dir.display());
 
     Ok(())
 }

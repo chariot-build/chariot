@@ -4,7 +4,6 @@ use std::{
     io::{stderr, stdout},
     iter,
     path::PathBuf,
-    sync::Arc,
 };
 
 use anyhow::{Context, Result, bail};
@@ -21,45 +20,49 @@ use chariot_core::{
 };
 use chariot_rootfs::{CachedPkgSet, PkgSet, StderrTarget};
 use chariot_runtime::{Mount, MountKind, Overlay};
-use log::info;
 
 use crate::{
     args::{LspOptions, SupportedLsp},
     build::{find_package, prepare_build, run_build},
     cache::Cache,
     cli_config::CliConfig,
-    tracer::SimpleTracer,
+    reporter::{Activity, Reporter},
 };
 
 pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
     let cache = Cache::get(&lsp_options.common_build_opts.config_opts.cache)?;
+    let (reporter, _render_handle) = Reporter::new(lsp_options.common_build_opts.simple_output, cache.logs().start_run());
 
     let mode = lsp_options.execution_opts.failure_mode();
-    let (ctx, config, _local_sources_workdir) = prepare_build(&cache, lsp_options.common_build_opts, local_config, None)?;
+    let (ctx, config, _local_sources_workdir) = prepare_build(&cache, lsp_options.common_build_opts, local_config, &reporter)?;
 
     let build_env_pkg = find_package(&config, PackagePlatform::Target, &lsp_options.package)
         .with_context(|| format!("Failed to resolve package `{}`", lsp_options.package))?;
 
-    let build_env_pkgset = PkgSet::new(None, &build_env_pkg.dependencies.native).map(Arc::new);
-    let pkgset = PkgSet::new(
-        build_env_pkgset,
-        &BTreeSet::from(match lsp_options.lsp {
-            SupportedLsp::Clangd => {
-                let clangd_package = match ctx.rootfs.lookup_package_of_binary("clangd") {
+    let pkgset = reporter.activity(
+        Activity {
+            label: String::from("lsp environment package sets"),
+            log: None,
+        },
+        |id| -> Result<_> {
+            let lsp_pkgs = BTreeSet::from(match lsp_options.lsp {
+                SupportedLsp::Clangd => match ctx.rootfs.lookup_package_of_binary("clangd") {
                     None => bail!("Manifest is missing a clangd binary to package mapping"),
-                    Some(package) => package,
-                };
-                [clangd_package]
-            }
-        }),
-    );
+                    Some(package) => [package.clone()],
+                },
+            });
 
-    info!("Getting build environment and LSP package sets");
-    let pkgset = CachedPkgSet::get(&ctx.rootfs, pkgset.as_ref(), &mut stderr())?;
+            Ok(CachedPkgSet::get(
+                &ctx.rootfs,
+                PkgSet::new(PkgSet::new(None, &build_env_pkg.dependencies.native), &lsp_pkgs).as_deref(),
+                &|hash| reporter.pkgset(id, hash),
+            )?)
+        },
+    )?;
 
     let manager = run_build(
         &ctx,
-        Arc::new(SimpleTracer::new(cache.logs_path())),
+        reporter,
         &iter::chain(&build_env_pkg.dependencies.packages, &build_env_pkg.dependencies.tools).collect::<Vec<_>>(),
         &iter::chain(&build_env_pkg.dependencies.sources, &build_env_pkg.source).collect::<Vec<_>>(),
         mode,
@@ -88,7 +91,7 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
         .as_ref()
         .map(|source| (source.as_ref(), manager.source_paths(source)));
 
-    info!("Assembling execution environment");
+    eprintln!("Assembling execution environment");
     let exec_env = ExecEnv::assemble(
         &ctx,
         || Box::new(stderr()),
@@ -166,7 +169,7 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
                 if paths.len() > 1 {
                     let source_merge_workdir = WorkDirectory::create(&ctx.workdir_parent)?;
 
-                    info!("Merging source `{}`", source.name);
+                    eprintln!("Merging source `{}`", source.name);
                     ctx.rootfs.exec(
                         "/",
                         &vec![
@@ -241,7 +244,7 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
         ),
     };
 
-    info!("Running the LSP");
+    eprintln!("Running the LSP");
     let mut stderr_handle = stderr();
     let mut stdout_handle = stdout();
     exec_env.exec(
