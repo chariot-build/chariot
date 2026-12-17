@@ -88,7 +88,6 @@ pub(super) fn runtime_execute_bare(
     mounts: Vec<&Mount>,
     environment: HashMap<impl AsRef<OsStr>, impl AsRef<OsStr>>,
     network_isolation: bool,
-    pid_isolation: bool,
     pipe_stdin: bool,
     mut stdout: Option<&mut dyn Write>,
     mut stderr: StderrTarget<'_>,
@@ -181,7 +180,6 @@ pub(super) fn runtime_execute_bare(
             child(
                 rootfs_path,
                 network_isolation,
-                pid_isolation,
                 uid,
                 gid,
                 cwd.as_ref(),
@@ -199,7 +197,6 @@ pub(super) fn runtime_execute_bare(
 fn child(
     rootfs_path: impl AsRef<Path>,
     network_isolation: bool,
-    pid_isolation: bool,
     uid: Uid,
     gid: Gid,
     cwd: &Path,
@@ -221,7 +218,7 @@ fn child(
     let euid = geteuid();
     let egid = getegid();
 
-    unshare(CloneFlags::CLONE_NEWUSER).expect("unshare user failed");
+    unshare(CloneFlags::CLONE_NEWUSER | CloneFlags::CLONE_NEWPID).expect("unshare user and pid failed");
 
     write("/proc/self/setgroups", "deny").expect("setgroups write failed");
     write("/proc/self/gid_map", format!("{} {} 1", gid, egid)).expect("gid_map write failed");
@@ -229,10 +226,6 @@ fn child(
 
     setgid(gid).expect("setgid failed");
     setuid(uid).expect("setuid failed");
-
-    if pid_isolation {
-        unshare(CloneFlags::CLONE_NEWPID).expect("unshare pid failed");
-    }
 
     let fork_result = unsafe { fork() }.expect("init process fork failed");
     match fork_result {

@@ -144,7 +144,6 @@ pub fn package_create(
             ("PKG_RDEPS", runtime_dependencies.join(" ").as_str())
         ]),
         false,
-        true,
         false,
         Some(logger),
         StderrTarget::Merge,
@@ -189,7 +188,6 @@ pub fn package_create(
             ("PKG_REV", revision.to_string().as_str()),
         ]),
         false,
-        true,
         false,
         Some(logger),
         StderrTarget::Merge,
@@ -317,7 +315,6 @@ pub fn install_packages(
         &mounts,
         &HashMap::from([("XBPS_ARCH", "invalid"), ("XBPS_TARGET_ARCH", arch)]),
         false,
-        true,
         false,
         Some(logger),
         StderrTarget::Merge,

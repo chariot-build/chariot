@@ -19,7 +19,13 @@ use crate::runtime::runtime_execute_bare;
 #[cfg(not(all(target_os = "linux")))]
 compile_error!("Chariot runtime only supports linux.");
 
-const FILESYSTEMS: &[(&str, &str)] = &[("/dev/pts", "devpts"), ("/dev/shm", "tmpfs"), ("/run", "tmpfs"), ("/tmp", "tmpfs")];
+const FILESYSTEMS: &[(&str, &str)] = &[
+    ("/dev/pts", "devpts"),
+    ("/dev/shm", "tmpfs"),
+    ("/run", "tmpfs"),
+    ("/tmp", "tmpfs"),
+    ("/proc", "proc"),
+];
 
 const BOUND_DEVICE_FILES: &[&str] = &["tty", "random", "urandom", "null", "zero", "full"];
 
@@ -129,7 +135,6 @@ pub fn runtime_execute(
     late_mounts: &Vec<&Mount>,
     environment: &HashMap<impl AsRef<str>, impl AsRef<str>>,
     network_isolation: bool,
-    pid_isolation: bool,
     stdin: bool,
     stdout: Option<&mut dyn Write>,
     stderr: StderrTarget<'_>,
@@ -187,24 +192,6 @@ pub fn runtime_execute(
         });
     }
 
-    if pid_isolation {
-        additional_mounts.push(Mount {
-            dest: PathBuf::from("/proc"),
-            kind: MountKind::FS {
-                fstype: String::from("proc"),
-            },
-        });
-    } else {
-        additional_mounts.push(Mount {
-            dest: PathBuf::from("/proc"),
-            kind: MountKind::Bind {
-                from: PathBuf::from("/proc"),
-                read_only: false,
-                is_file: false,
-            },
-        });
-    }
-
     let rootfs_mounts = Mount {
         dest: PathBuf::new(),
         kind: MountKind::Bind {
@@ -243,7 +230,6 @@ pub fn runtime_execute(
         final_mounts,
         default_env,
         network_isolation,
-        pid_isolation,
         stdin,
         stdout,
         stderr,

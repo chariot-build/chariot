@@ -101,7 +101,6 @@ pub(crate) fn fetch(
                         ],
                         &HashMap::from([("CHARIOT_PATCH", patch)]),
                         false,
-                        true,
                         false,
                         Some(&mut logger),
                         StderrTarget::Merge,
@@ -203,7 +202,6 @@ pub(crate) fn fetch(
                     .chain([("SOURCE_DIR", "/chariot/source")])
                     .collect(),
                 false,
-                true,
                 false,
                 Some(&mut logger),
                 StderrTarget::Merge,

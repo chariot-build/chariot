@@ -182,7 +182,6 @@ impl<'a> ExecEnv<'a> {
         mounts: Vec<&Mount>,
         environment: &HashMap<impl AsRef<str>, impl AsRef<str>>,
         isolate_network: bool,
-        isolate_pid: bool,
         stdin: bool,
         stdout: Option<&mut dyn Write>,
         stderr: StderrTarget<'_>,
@@ -273,7 +272,6 @@ impl<'a> ExecEnv<'a> {
                 .chain(environment.iter().map(|(k, v)| (k.as_ref(), v.as_ref())))
                 .collect(),
             isolate_network,
-            isolate_pid,
             stdin,
             stdout,
             stderr,
