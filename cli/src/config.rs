@@ -57,7 +57,7 @@ pub fn resolve_profile(cache: &Cache, config_opts: ConfigOptions, local_config: 
         let ok = config_opts.allow_new_profiles
             || Confirm::new()
                 .default(true)
-                .with_prompt("Detected a new profile (profile describes a specific permutation of architecture and options). Proceed?")
+                .with_prompt("Detected a new profile (profile describes a specific combination of architecture and options). Proceed?")
                 .interact()?;
 
         if !ok {
