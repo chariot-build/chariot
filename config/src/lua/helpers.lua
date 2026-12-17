@@ -162,7 +162,7 @@ local function pkg_helper(platform, tbl)
     local keytypes <const> = {
         name = { true, "string" },
         version = { true, "string" },
-        revision = { true, "number" },
+        revision = { platform == "target", "number" },
         env = { false, "table" },
         source = { false, "userdata" },
         dependencies = { false, "table" },
@@ -178,6 +178,10 @@ local function pkg_helper(platform, tbl)
         end
 
         pkg[key] = tbl[key]
+    end
+
+    if pkg["revision"] == nil then
+        pkg["revision"] = 1
     end
 
     pkg["environment_variables"] = {}
