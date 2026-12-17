@@ -68,6 +68,14 @@ fn close_fd_range(from: c_uint, to: c_uint) {
     unsafe { libc::syscall(libc::SYS_close_range, from, to, 0) };
 }
 
+fn exit_code(status: WaitStatus) -> Option<i32> {
+    match status {
+        WaitStatus::Exited(_, code) => Some(code),
+        WaitStatus::Signaled(_, signal, _) => Some(128 + signal as i32),
+        _ => None,
+    }
+}
+
 fn exit(code: i32) -> ! {
     unsafe { libc::_exit(code) }
 }
@@ -107,18 +115,15 @@ pub(super) fn runtime_execute_bare(
             }
 
             if poll_fds.is_empty() {
-                return match waitpid(child_pid, None).map_err(|errno| RuntimeError::WaitPID { errno })? {
-                    WaitStatus::Exited(_, code) => Ok(code),
-                    status => Err(RuntimeError::InvalidWaitStatus { status }),
-                };
+                let status = waitpid(child_pid, None).map_err(|errno| RuntimeError::WaitPID { errno })?;
+                return exit_code(status).ok_or(RuntimeError::InvalidWaitStatus { status });
             }
 
             let mut buffer = [0; 1024];
             loop {
                 match waitpid(child_pid, Some(WaitPidFlag::WNOHANG)).map_err(|errno| RuntimeError::WaitPID { errno })? {
                     WaitStatus::StillAlive => {}
-                    WaitStatus::Exited(_, code) => return Ok(code),
-                    status => return Err(RuntimeError::InvalidWaitStatus { status }),
+                    status => return exit_code(status).ok_or(RuntimeError::InvalidWaitStatus { status }),
                 }
 
                 let n = poll(&mut poll_fds, 10_u16).map_err(|errno| RuntimeError::Poll { errno })?;
@@ -234,7 +239,7 @@ fn child(
         ForkResult::Parent { child: child_pid } => {
             let status = waitpid(child_pid, None).expect("waitpid failed");
 
-            if let WaitStatus::Exited(_, code) = status {
+            if let Some(code) = exit_code(status) {
                 exit(code);
             }
 
@@ -377,7 +382,7 @@ fn init(
         ForkResult::Parent { child: child_pid } => {
             let status = waitpid(child_pid, None).expect("waitpid failed");
 
-            if let WaitStatus::Exited(_, code) = status {
+            if let Some(code) = exit_code(status) {
                 exit(code);
             }
 
