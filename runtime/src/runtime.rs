@@ -2,8 +2,8 @@ use std::{
     collections::HashMap,
     env,
     ffi::{CString, OsStr, c_uint},
-    fs::{File, create_dir_all, exists, metadata, remove_dir, remove_file, write},
-    io::Write,
+    fs::{File, create_dir_all, metadata, remove_dir, remove_file, write},
+    io::{ErrorKind, Write},
     os::fd::{AsFd, AsRawFd, OwnedFd, RawFd},
     panic,
     path::{Component, Path, PathBuf},
@@ -304,15 +304,14 @@ fn init(
         };
 
         let path = relative_rootfs_path(&mount.dest);
-        if exists(&path).expect("prepare_mount failed: exists failed") {
-            let meta = metadata(&path).expect("prepare_mount failed: metadata failed");
-            if is_file && !meta.is_file() {
-                remove_dir(&path).expect("prepare_mount failed: remove_dir failed");
-            } else if !is_file && !meta.is_dir() {
-                remove_file(&path).expect("prepare_mount failed: remove_file failed");
-            } else {
-                return;
-            }
+        match metadata(&path) {
+            Ok(meta) => match (is_file, meta.is_dir()) {
+                (true, true) => remove_dir(&path).expect("prepare_mount failed: remove_dir failed"),
+                (false, false) => remove_file(&path).expect("prepare_mount failed: remove_file failed"),
+                _ => return,
+            },
+            Err(err) if err.kind() == ErrorKind::NotFound => {}
+            Err(err) => panic!("prepare_mount failed: metadata failed: {err}"),
         }
 
         if is_file {
