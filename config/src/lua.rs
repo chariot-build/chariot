@@ -15,7 +15,7 @@ use chariot_util::{
     fs::{FileSystemError, copy_recursive, dir_entries, force_rm, join_soft},
     hash::hash_directory,
 };
-use mlua::{Error, ErrorContext, Lua, LuaOptions, StdLib, Table, UserData, Value};
+use mlua::{Error, ErrorContext, Lua, LuaOptions, MultiValue, StdLib, Table, UserData, Value};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::SourceOverride;
@@ -389,6 +389,14 @@ pub fn eval_lua_config(
 
     let globals = lua.globals();
     globals.set("chariot", chariot_table)?;
+    globals.set(
+        "print",
+        lua.create_function(|_, args: MultiValue| {
+            let parts = args.iter().map(Value::to_string).collect::<Result<Vec<String>, mlua::Error>>()?;
+            eprintln!("{}", parts.join("\t"));
+            Ok(())
+        })?,
+    )?;
 
     lua.load(EMBEDDED_LUA_FILE_BUILTINS).set_name("=chariot_builtins").exec()?;
     lua.load(EMBEDDED_LUA_FILE_HELPERS).set_name("=chariot_helpers").exec()?;
