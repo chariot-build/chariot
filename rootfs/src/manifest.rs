@@ -14,7 +14,7 @@ use url::Url;
 
 /// Describes the manifest version. If the manifest format changes
 /// in a backwards incompatible way, this version should be bumped.
-pub const ROOTFS_MANIFEST_VERSION: i64 = 6;
+pub const ROOTFS_MANIFEST_VERSION: i64 = 7;
 
 const MANIFEST_URL_VERSION_PLACEHOLDER: &str = "@VERSION@";
 const MANIFEST_URL_ARCH_PLACEHOLDER: &str = "@ARCH@";
@@ -34,6 +34,7 @@ pub struct ManifestCommands {
     pub setup: String,
     pub pkg_download: String,
     pub pkg_install: String,
+    pub pkg_cache_purge: String,
 }
 
 #[derive(Deserialize)]

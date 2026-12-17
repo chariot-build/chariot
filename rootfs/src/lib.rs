@@ -46,7 +46,7 @@ pub const CHARIOT_USER_GROUP: &str = "chariot";
 
 /// Describes the version of the on-disk rootfs. If the on-disk representation
 /// changes in a backwards incompatible way, this version should be bumped.
-const ROOTFS_VERSION: i64 = 8;
+const ROOTFS_VERSION: i64 = 9;
 
 #[derive(Debug, Error)]
 pub enum RootFSInitError {
@@ -136,6 +136,18 @@ pub enum RootFSPruneError {
 }
 
 #[derive(Debug, Error)]
+pub enum RootFSPurgePackageCacheError {
+    #[error(transparent)]
+    FileSystem(#[from] FileSystemError),
+
+    #[error(transparent)]
+    Runtime(#[from] RuntimeError),
+
+    #[error("Package cache purge command exited with a non-zero code")]
+    Command,
+}
+
+#[derive(Debug, Error)]
 pub enum RootFSListError {
     #[error(transparent)]
     FileSystem(#[from] FileSystemError),
@@ -151,6 +163,7 @@ pub struct CachedManifest {
 
     pub command_pkg_download: String,
     pub command_pkg_install: String,
+    pub command_pkg_cache_purge: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -277,6 +290,7 @@ impl RootFS {
                 binary_to_package_map: manifest.packages.binary_map,
                 command_pkg_download: manifest.commands.pkg_download,
                 command_pkg_install: manifest.commands.pkg_install,
+                command_pkg_cache_purge: manifest.commands.pkg_cache_purge,
             },
         };
 
@@ -595,6 +609,32 @@ impl RootFS {
         )?;
 
         Ok(exit_code == 0)
+    }
+
+    pub fn purge_package_cache(&self, logger: &mut dyn Write) -> Result<(), RootFSPurgePackageCacheError> {
+        let _fs_lock = DirLock::exclusive(self.sub_path(RootFSPath::Fs))?;
+
+        let exit_code = runtime_execute(
+            self.sub_path(RootFSPath::Fs),
+            false,
+            ROOT_UID,
+            ROOT_GID,
+            "/",
+            &vec![],
+            &vec![],
+            &HashMap::<&str, &str>::new(),
+            false,
+            false,
+            Some(logger),
+            StderrTarget::Merge,
+            vec!["bash", "-c", &self.config.cached_manifest.command_pkg_cache_purge],
+        )?;
+
+        if exit_code != 0 {
+            return Err(RootFSPurgePackageCacheError::Command);
+        }
+
+        Ok(())
     }
 
     fn install_native_package(
