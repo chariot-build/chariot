@@ -7,8 +7,8 @@ use std::{
 use anyhow::{Context, Result, bail};
 use chariot_config::{
     DEFAULT_LUA_CONFIG_PATH, SourceOverride,
-    base::{BaseConfig, read_base_config},
     lua::eval_lua_config,
+    project::{ProjectConfig, read_project_config},
 };
 use chariot_core::{
     DEFAULT_TARGET_PREFIX, collect_all_hashes,
@@ -23,7 +23,7 @@ use crate::{args::ConfigOptions, cache::Cache, cli_config::CliConfig};
 pub struct ResolvedProfile {
     pub workdir_parent: Arc<WorkDirectoryParent>,
     pub local_sources_workdir: WorkDirectory,
-    pub base_config: BaseConfig,
+    pub project_config: ProjectConfig,
     pub config: Config,
 }
 
@@ -33,10 +33,10 @@ pub fn resolve_profile(cache: &Cache, config_opts: ConfigOptions, local_config: 
     let workdir_parent = cache.open_workdir_parent()?;
     let local_sources_workdir = WorkDirectory::create(&workdir_parent)?;
 
-    let (base_config, config_dir) = read_base_config_and_dir(&config_opts.base_config)?;
+    let (project_config, config_dir) = read_project_config_and_dir(&config_opts.project_config)?;
 
     let config = load_profile_config(
-        &base_config,
+        &project_config,
         &config_dir,
         config_opts.arch.clone(),
         options.clone(),
@@ -72,45 +72,49 @@ pub fn resolve_profile(cache: &Cache, config_opts: ConfigOptions, local_config: 
     Ok(ResolvedProfile {
         workdir_parent,
         local_sources_workdir,
-        base_config,
+        project_config,
         config,
     })
 }
 
-pub fn read_base_config_and_dir(base_config_path: &Path) -> Result<(BaseConfig, PathBuf)> {
-    let base_config_path = base_config_path
+pub fn read_project_config_and_dir(project_config_path: &Path) -> Result<(ProjectConfig, PathBuf)> {
+    let project_config_path = project_config_path
         .canonicalize()
-        .context("Failed to canonicalize (find absolute path of) base config")?;
+        .context("Failed to canonicalize (find absolute path of) project config")?;
 
-    let config_dir = base_config_path
+    let config_dir = project_config_path
         .parent()
-        .context("Failed to resolve directory of base config")?
+        .context("Failed to resolve directory of project config")?
         .to_path_buf();
 
-    let base_config = read_base_config(&base_config_path).context("Failed to read base config")?;
+    let project_config = read_project_config(&project_config_path).context("Failed to read project config")?;
 
-    Ok((base_config, config_dir))
+    Ok((project_config, config_dir))
 }
 
 pub fn load_profile_config(
-    base_config: &BaseConfig,
+    project_config: &ProjectConfig,
     config_dir: &Path,
     arch: String,
     options: HashMap<String, String>,
     local_sources_workdir: impl AsRef<Path>,
     source_overrides: Vec<SourceOverride>,
 ) -> Result<Config> {
-    let target_prefix = base_config.target_prefix.clone().unwrap_or_else(|| String::from(DEFAULT_TARGET_PREFIX));
+    let target_prefix = project_config
+        .global_environment
+        .target_prefix
+        .clone()
+        .unwrap_or_else(|| String::from(DEFAULT_TARGET_PREFIX));
 
     let global_environment = Arc::new(GlobalEnvironment {
-        global_environment_variables: base_config.global_environment_variables.clone(),
-        global_native_packages: base_config.global_native_packages.clone(),
-        rootfs_manifest_hash: base_config.rootfs.hash.clone(),
+        global_environment_variables: project_config.global_environment.environment_variables.clone(),
+        global_native_packages: project_config.global_environment.native_packages.clone(),
+        rootfs_manifest_hash: project_config.rootfs.hash.clone(),
         target_prefix,
         target_arch: arch,
     });
 
-    let lua_config_path = join_soft(config_dir, base_config.lua_root.clone().unwrap_or(PathBuf::from(DEFAULT_LUA_CONFIG_PATH)));
+    let lua_config_path = join_soft(config_dir, project_config.lua_path.clone().unwrap_or(PathBuf::from(DEFAULT_LUA_CONFIG_PATH)));
 
     eval_lua_config(
         &lua_config_path,

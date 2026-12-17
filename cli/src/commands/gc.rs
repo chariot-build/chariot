@@ -8,7 +8,7 @@ use crate::{
     args::{GcOptions, PurgeOptions},
     cache::Cache,
     cli_config::CliConfig,
-    config::{load_profile_config, read_base_config_and_dir},
+    config::{load_profile_config, read_project_config_and_dir},
     gc::{GcPlan, GcReport, PurgeTargets, collect_cache, collect_profiles, collect_rootfs},
 };
 
@@ -16,7 +16,7 @@ pub fn run_gc(options: GcOptions, local_config: &CliConfig) -> Result<()> {
     let GcOptions {
         cache: cache_path,
         rootfs: rootfs_path,
-        base_config: base_config_path,
+        project_config: project_config_path,
     } = options;
 
     let plan = GcPlan::from_config(&local_config.gc);
@@ -24,7 +24,7 @@ pub fn run_gc(options: GcOptions, local_config: &CliConfig) -> Result<()> {
 
     let cache = Cache::get(&cache_path)?;
     collect_profiles(&plan, &cache, &mut report)?;
-    refresh_profiles(&cache, &base_config_path, local_config)?;
+    refresh_profiles(&cache, &project_config_path, local_config)?;
     collect_cache(&plan, &cache, &mut report)?;
 
     if let Some(rootfs) = open_rootfs(&rootfs_path)? {
@@ -94,15 +94,15 @@ fn open_rootfs(path: &std::path::Path) -> Result<Option<RootFS>> {
     }
 }
 
-fn refresh_profiles(cache: &Cache, base_config_path: &std::path::Path, local_config: &CliConfig) -> Result<()> {
+fn refresh_profiles(cache: &Cache, project_config_path: &std::path::Path, local_config: &CliConfig) -> Result<()> {
     let workdir_parent = cache.open_workdir_parent()?;
     let local_sources_workdir = WorkDirectory::create(&workdir_parent)?;
 
-    let (base_config, config_dir) = read_base_config_and_dir(base_config_path)?;
+    let (project_config, config_dir) = read_project_config_and_dir(project_config_path)?;
 
     for (arch, options) in cache.1.all_cached_profiles()? {
         let config = load_profile_config(
-            &base_config,
+            &project_config,
             &config_dir,
             arch.clone(),
             options.clone(),

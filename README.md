@@ -20,9 +20,9 @@ There are several ways to install Chariot:
 Then use the `chariot` command
 
 ### For developers
-A minimal project using chariot will have the primary config file `chariot_config.toml` and the main script file called `chariot.lua`.
+A minimal project using chariot will have the primary config file `chariot_project.toml` and the main script file called `chariot.lua`.
 
-#### `chariot_config.toml`
+#### `chariot_project.toml`
 ```toml
 [rootfs]
 version = "debian/20260901T000000Z"

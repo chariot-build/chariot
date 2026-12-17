@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-pub mod base;
 pub mod lua;
+pub mod project;
 
-pub const DEFAULT_BASE_CONFIG_PATH: &str = "./chariot_config.toml";
+pub const DEFAULT_PROJECT_CONFIG_PATH: &str = "./chariot_project.toml";
 pub const DEFAULT_LUA_CONFIG_PATH: &str = "./chariot.lua";
 
 pub struct SourceOverride {

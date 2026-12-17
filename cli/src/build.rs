@@ -77,7 +77,7 @@ pub fn prepare_build(
     let ResolvedProfile {
         workdir_parent,
         local_sources_workdir,
-        base_config,
+        project_config,
         config,
     } = resolve_profile(cache, build_opts.config_opts, local_config)?;
 
@@ -92,9 +92,9 @@ pub fn prepare_build(
     let rootfs = Arc::new(match existing_rootfs {
         None => {
             let spec = ManifestFetchSpec {
-                url: base_config.rootfs.url.unwrap_or(String::from(DEFAULT_MANIFESTS_URL)),
-                version: base_config.rootfs.version,
-                hash: base_config.rootfs.hash.clone(),
+                url: project_config.rootfs.url.unwrap_or(String::from(DEFAULT_MANIFESTS_URL)),
+                version: project_config.rootfs.version,
+                hash: project_config.rootfs.hash.clone(),
             };
 
             let init = |spec: &ManifestFetchSpec| {
@@ -130,14 +130,14 @@ pub fn prepare_build(
             let hash = &rootfs.get_manifest_spec().hash;
             let version = &rootfs.get_manifest_spec().version;
 
-            let version_match = version == &base_config.rootfs.version;
-            let hash_match = hash == &base_config.rootfs.hash;
+            let version_match = version == &project_config.rootfs.version;
+            let hash_match = hash == &project_config.rootfs.hash;
 
             if !version_match && !hash_match {
                 bail!(
                     "Rootfs manifest version mismatch (current `{}`, wanted `{}). Delete current rootfs at convenience",
                     hash,
-                    base_config.rootfs.hash
+                    project_config.rootfs.hash
                 );
             }
 
@@ -146,7 +146,7 @@ pub fn prepare_build(
             }
 
             if !hash_match {
-                bail!("Rootfs hash mismatch, expected `{}`, got `{}`", base_config.rootfs.hash, hash);
+                bail!("Rootfs hash mismatch, expected `{}`, got `{}`", project_config.rootfs.hash, hash);
             }
 
             rootfs

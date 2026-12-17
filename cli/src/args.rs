@@ -1,6 +1,6 @@
 use std::{num::NonZero, path::PathBuf, thread::available_parallelism};
 
-use chariot_config::DEFAULT_BASE_CONFIG_PATH;
+use chariot_config::DEFAULT_PROJECT_CONFIG_PATH;
 use chariot_core::executor::FailureMode;
 use chariot_rootfs::DEFAULT_MANIFESTS_URL;
 use clap::{Args, Parser, Subcommand, ValueEnum, value_parser};
@@ -15,8 +15,8 @@ const ARG_CACHE_HELP: &str = "path to chariot cache";
 const ARG_CACHE_ENV: &str = "CHARIOT_CACHE_PATH";
 const ARG_ROOTFS_HELP: &str = "path to chariot rootfs";
 const ARG_ROOTFS_ENV: &str = "CHARIOT_ROOTFS_PATH";
-const ARG_BASECONFIG_HELP: &str = "path to chariot base config";
-const ARG_BASECONFIG_ENV: &str = "CHARIOT_BASE_CONFIG_PATH";
+const ARG_PROJECTCONFIG_HELP: &str = "path to chariot project config";
+const ARG_PROJECTCONFIG_ENV: &str = "CHARIOT_PROJECT_CONFIG_PATH";
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 pub enum LocalConfigFormat {
@@ -84,8 +84,8 @@ pub struct GcOptions {
     #[arg(long, env = ARG_ROOTFS_ENV, help = ARG_ROOTFS_HELP, default_value = DEFAULT_ROOTFS_PATH)]
     pub rootfs: PathBuf,
 
-    #[arg(long, env = ARG_BASECONFIG_ENV, help = ARG_BASECONFIG_HELP, default_value = DEFAULT_BASE_CONFIG_PATH)]
-    pub base_config: PathBuf,
+    #[arg(long, env = ARG_PROJECTCONFIG_ENV, help = ARG_PROJECTCONFIG_HELP, default_value = DEFAULT_PROJECT_CONFIG_PATH)]
+    pub project_config: PathBuf,
 }
 
 #[derive(Args)]
@@ -184,8 +184,8 @@ pub struct ConfigOptions {
     #[arg(long, env = ARG_CACHE_ENV, help = ARG_CACHE_HELP, default_value = DEFAULT_CACHE_PATH)]
     pub cache: PathBuf,
 
-    #[arg(long, env = ARG_BASECONFIG_ENV, help = ARG_BASECONFIG_HELP, default_value = DEFAULT_BASE_CONFIG_PATH)]
-    pub base_config: PathBuf,
+    #[arg(long, env = ARG_PROJECTCONFIG_ENV, help = ARG_PROJECTCONFIG_HELP, default_value = DEFAULT_PROJECT_CONFIG_PATH)]
+    pub project_config: PathBuf,
 
     #[arg(long, env = "CHARIOT_ARCH", help = "target architecture")]
     pub arch: String,

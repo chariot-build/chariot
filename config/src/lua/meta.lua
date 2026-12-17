@@ -53,14 +53,14 @@ chariot = {}
 
 --- Reads a file's contents.
 --- **NOTE**: The path will be relative to the project root,
---- which is the directory where the base config is.
+--- which is the directory where the project config is.
 ---@param path string
 ---@return string
 function chariot.read_file(path) end
 
 --- Reads a directory's entries.
 --- **NOTE**: The path will be relative to the project root,
---- which is the directory where the base config is.
+--- which is the directory where the project config is.
 ---@param path string
 ---@return { filename: string, is_dir: boolean }[]
 function chariot.list_dir(path) end

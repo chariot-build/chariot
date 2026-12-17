@@ -104,7 +104,7 @@ pub fn run(options: LogsOptions, local_config: &CliConfig) -> Result<()> {
 }
 
 fn names(profile: ResolvedProfile) -> Names {
-    let ResolvedProfile { base_config, config, .. } = profile;
+    let ResolvedProfile { project_config, config, .. } = profile;
     let mut names = Names::new();
 
     let mut insert = |log: LogRef, name: &str| {
@@ -120,9 +120,9 @@ fn names(profile: ResolvedProfile) -> Names {
     }
 
     let spec = ManifestFetchSpec {
-        url: base_config.rootfs.url.unwrap_or(String::from(DEFAULT_MANIFESTS_URL)),
-        version: base_config.rootfs.version,
-        hash: base_config.rootfs.hash,
+        url: project_config.rootfs.url.unwrap_or(String::from(DEFAULT_MANIFESTS_URL)),
+        version: project_config.rootfs.version,
+        hash: project_config.rootfs.hash,
     };
     insert(LogRef::rootfs(&spec), &spec.version);
 
