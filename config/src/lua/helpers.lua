@@ -66,6 +66,32 @@ function Local(path)
     }
 end
 
+local function list_helper(name, list)
+    if list == nil then
+        return {}
+    end
+
+    if type(list) ~= "table" then
+        error(name .. " must be a table")
+    end
+
+    local count = 0
+    for k, _ in pairs(list) do
+        if math.type(k) ~= "integer" or k < 1 then
+            error(name .. " must only contain numeric keys")
+        end
+        count = count + 1
+    end
+
+    for i = 1, count do
+        if list[i] == nil then
+            error(name .. " contains nil at index " .. i)
+        end
+    end
+
+    return list
+end
+
 --- Define a source and return a reference to it.
 --- @param tbl { name: string, base: SourceBase, patches?: string[], prepare?: string, dependencies?: Dependency[], env?: table<string, string | number> }
 --- @return SourceRef
@@ -97,12 +123,15 @@ function Source(tbl)
     end
 
     local patches = {}
-    for _, patch in ipairs(tbl["patches"] or {}) do
+    for _, patch in ipairs(list_helper("patches", tbl["patches"])) do
         table.insert(patches, chariot.read_file(patch))
     end
 
     local script = tbl["prepare"]
     local deps = tbl["dependencies"]
+    if deps ~= nil then
+        deps = list_helper("dependencies", deps)
+    end
     local env = tbl["env"]
 
     local prepare = nil
@@ -166,27 +195,8 @@ local function pkg_helper(platform, tbl)
         end
     end
 
-    pkg["dependencies"] = {}
-    if type(tbl["dependencies"]) ~= "nil" then
-        for k, v in pairs(tbl["dependencies"]) do
-            if type(k) ~= "number" then
-                error("dependencies must only contain numeric keys")
-            end
-
-            pkg["dependencies"][k] = v
-        end
-    end
-
-    pkg["runtime_dependencies"] = {}
-    if type(tbl["runtime_dependencies"]) ~= "nil" then
-        for k, v in pairs(tbl["runtime_dependencies"]) do
-            if type(k) ~= "number" then
-                error("runtime_dependencies must only contain numeric keys")
-            end
-
-            pkg["runtime_dependencies"][k] = v
-        end
-    end
+    pkg["dependencies"] = list_helper("dependencies", tbl["dependencies"])
+    pkg["runtime_dependencies"] = list_helper("runtime_dependencies", tbl["runtime_dependencies"])
 
     return chariot.def_package(pkg)
 end
