@@ -10,14 +10,16 @@ use std::{
 };
 
 use nix::{
+    errno::Errno,
     fcntl::OFlag,
     libc,
     mount::{MntFlags, MsFlags, mount, umount2},
-    poll::{PollFd, PollFlags, poll},
+    poll::{PollFd, PollFlags, PollTimeout, poll},
     sched::{CloneFlags, unshare},
-    sys::wait::{WaitPidFlag, WaitStatus, waitpid},
+    sys::wait::{WaitStatus, waitpid},
     unistd::{
-        ForkResult, Gid, Uid, chdir, dup2_stderr, dup2_stdin, dup2_stdout, execvp, fork, getegid, geteuid, pipe2, pivot_root, read, setgid, setuid,
+        ForkResult, Gid, Pid, Uid, chdir, dup2_stderr, dup2_stdin, dup2_stdout, execvp, fork, getegid, geteuid, pipe2, pivot_root, read, setgid,
+        setuid,
     },
 };
 
@@ -68,6 +70,50 @@ fn close_fd_range(from: c_uint, to: c_uint) {
     unsafe { libc::syscall(libc::SYS_close_range, from, to, 0) };
 }
 
+type Stream<'a> = (OwnedFd, &'a mut dyn Write);
+
+fn capture<'a>(streams: &mut Vec<Stream<'a>>, writer: &'a mut dyn Write) -> Result<OwnedFd, RuntimeError> {
+    let (read, write) = pipe2(OFlag::O_CLOEXEC).map_err(|errno| RuntimeError::Pipe { errno })?;
+    streams.push((read, writer));
+    Ok(write)
+}
+
+fn forward_output(mut streams: Vec<Stream>) -> Result<(), RuntimeError> {
+    let mut buffer = [0; 16 * 1024];
+    while !streams.is_empty() {
+        let mut fds: Vec<PollFd> = streams.iter().map(|(fd, _)| PollFd::new(fd.as_fd(), PollFlags::POLLIN)).collect();
+        match poll(&mut fds, PollTimeout::NONE) {
+            Ok(_) | Err(Errno::EINTR) => {}
+            Err(errno) => return Err(RuntimeError::Poll { errno }),
+        }
+        let ready: Vec<bool> = fds.iter().map(|fd| fd.any().unwrap_or(false)).collect();
+        drop(fds);
+
+        for index in (0..streams.len()).rev().filter(|&index| ready[index]) {
+            let (fd, writer) = &mut streams[index];
+            match read(fd.as_fd(), &mut buffer) {
+                Ok(0) => drop(streams.remove(index)),
+                Ok(count) => writer
+                    .write_all(&buffer[..count])
+                    .and_then(|_| writer.flush())
+                    .map_err(|source| RuntimeError::Write { source })?,
+                Err(Errno::EINTR) => {}
+                Err(errno) => return Err(RuntimeError::Read { errno }),
+            }
+        }
+    }
+    Ok(())
+}
+
+fn wait(pid: Pid) -> nix::Result<WaitStatus> {
+    loop {
+        match waitpid(pid, None) {
+            Err(Errno::EINTR) => continue,
+            result => return result,
+        }
+    }
+}
+
 fn exit_code(status: WaitStatus) -> Option<i32> {
     match status {
         WaitStatus::Exited(_, code) => Some(code),
@@ -89,85 +135,33 @@ pub(super) fn runtime_execute_bare(
     environment: HashMap<impl AsRef<OsStr>, impl AsRef<OsStr>>,
     network_isolation: bool,
     pipe_stdin: bool,
-    mut stdout: Option<&mut dyn Write>,
-    mut stderr: StderrTarget<'_>,
+    stdout: Option<&mut dyn Write>,
+    stderr: StderrTarget<'_>,
     args: Vec<impl AsRef<str>>,
 ) -> Result<i32, RuntimeError> {
-    let stdout_pipe = match &stdout {
-        Some(_) => Some(pipe2(OFlag::O_CLOEXEC).map_err(|errno| RuntimeError::Pipe { errno })?),
-        None => None,
-    };
-    let stderr_pipe = match &stderr {
-        StderrTarget::Capture(_) => Some(pipe2(OFlag::O_CLOEXEC).map_err(|errno| RuntimeError::Pipe { errno })?),
-        StderrTarget::Discard | StderrTarget::Merge => None,
+    let mut streams = Vec::with_capacity(2);
+    let stdout_write = stdout.map(|writer| capture(&mut streams, writer)).transpose()?;
+    let (stderr_write, merge_stderr) = match stderr {
+        StderrTarget::Capture(writer) => (Some(capture(&mut streams, writer)?), false),
+        StderrTarget::Merge => (None, true),
+        StderrTarget::Discard => (None, false),
     };
 
     let fork_result = unsafe { fork() }.map_err(|errno| RuntimeError::Fork { errno })?;
     match fork_result {
         ForkResult::Parent { child: child_pid } => {
-            let mut poll_fds = Vec::new();
-            if let Some((read_fd, _)) = &stdout_pipe {
-                poll_fds.push(PollFd::new(read_fd.as_fd(), PollFlags::POLLIN));
-            }
-            if let Some((read_fd, _)) = &stderr_pipe {
-                poll_fds.push(PollFd::new(read_fd.as_fd(), PollFlags::POLLIN));
-            }
-
-            if poll_fds.is_empty() {
-                let status = waitpid(child_pid, None).map_err(|errno| RuntimeError::WaitPID { errno })?;
-                return exit_code(status).ok_or(RuntimeError::InvalidWaitStatus { status });
-            }
-
-            let mut buffer = [0; 1024];
-            loop {
-                match waitpid(child_pid, Some(WaitPidFlag::WNOHANG)).map_err(|errno| RuntimeError::WaitPID { errno })? {
-                    WaitStatus::StillAlive => {}
-                    status => return exit_code(status).ok_or(RuntimeError::InvalidWaitStatus { status }),
-                }
-
-                let n = poll(&mut poll_fds, 10_u16).map_err(|errno| RuntimeError::Poll { errno })?;
-                if n == 0 {
-                    continue;
-                }
-
-                let mut poll_idx = 0;
-
-                if let Some((read_fd, _)) = &stdout_pipe {
-                    let pollin = poll_fds[poll_idx].revents().map(|flags| flags.contains(PollFlags::POLLIN));
-                    if matches!(pollin, Some(true)) {
-                        let count = read(read_fd.as_fd(), &mut buffer).map_err(|errno| RuntimeError::Read { errno })?;
-                        if count > 0
-                            && let Some(writer) = stdout.as_deref_mut()
-                        {
-                            writer.write_all(&buffer[..count]).map_err(|err| RuntimeError::Write { source: err })?;
-                            writer.flush().map_err(|err| RuntimeError::Write { source: err })?;
-                        }
-                    }
-                    poll_idx += 1;
-                }
-
-                if let Some((read_fd, _)) = &stderr_pipe {
-                    let pollin = poll_fds[poll_idx].revents().map(|flags| flags.contains(PollFlags::POLLIN));
-                    if matches!(pollin, Some(true)) {
-                        let count = read(read_fd.as_fd(), &mut buffer).map_err(|errno| RuntimeError::Read { errno })?;
-                        if count > 0
-                            && let StderrTarget::Capture(writer) = &mut stderr
-                        {
-                            writer.write_all(&buffer[..count]).map_err(|err| RuntimeError::Write { source: err })?;
-                            writer.flush().map_err(|err| RuntimeError::Write { source: err })?;
-                        }
-                    }
-                }
-            }
+            drop((stdout_write, stderr_write));
+            forward_output(streams)?;
+            let status = wait(child_pid).map_err(|errno| RuntimeError::WaitPID { errno })?;
+            exit_code(status).ok_or(RuntimeError::InvalidWaitStatus { status })
         }
         ForkResult::Child => {
-            let stdout_has_pipe = stdout_pipe.is_some();
-            let stdout_fd = stdout_pipe.map(|(_, write_fd)| write_fd);
-            let stderr_fd = match stderr_pipe {
-                Some((_, write_fd)) => StderrDest::Pipe(write_fd),
-                None if matches!(stderr, StderrTarget::Merge) && stdout_has_pipe => StderrDest::MergeWithStdout,
+            let stderr_fd = match stderr_write {
+                Some(write_fd) => StderrDest::Pipe(write_fd),
+                None if merge_stderr && stdout_write.is_some() => StderrDest::MergeWithStdout,
                 None => StderrDest::Null,
             };
+            let stdout_fd = stdout_write;
 
             close_inherited_fds([
                 stdout_fd.as_ref().map(|fd| fd.as_raw_fd()),
