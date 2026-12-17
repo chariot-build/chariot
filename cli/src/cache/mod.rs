@@ -5,7 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail};
-use chariot_core::{buildcache::BuildCache, ledger::Ledger, store::Store, workdir::WorkDirectoryParent};
+use chariot_core::{buildcache::BuildCache, depset::DepSetCache, ledger::Ledger, store::Store, workdir::WorkDirectoryParent};
 use chariot_util::fs::make_path;
 
 use crate::cache::{db::Database, logs::Logs};
@@ -14,10 +14,11 @@ mod db;
 pub mod logs;
 mod state;
 
-pub const CACHE_VERSION: i64 = 3;
+pub const CACHE_VERSION: i64 = 4;
 
 const CACHE_SUBDIR_STORE: &str = "store";
 const CACHE_SUBDIR_BUILD_CACHE: &str = "builddirs";
+const CACHE_SUBDIR_DEPSETS: &str = "depsets";
 const CACHE_SUBDIR_WORKDIRS: &str = "workdirs";
 const CACHE_SUBDIR_LOGS: &str = "logs";
 const CACHE_FILENAME_LEDGER: &str = "ledger.db";
@@ -67,6 +68,10 @@ impl Cache {
 
     pub fn open_build_cache(&self) -> Result<BuildCache> {
         BuildCache::get(self.0.join(CACHE_SUBDIR_BUILD_CACHE)).context("Failed to get build cache")
+    }
+
+    pub fn open_depset_cache(&self, deduplicate: bool) -> Result<DepSetCache> {
+        DepSetCache::get(self.0.join(CACHE_SUBDIR_DEPSETS), deduplicate).context("Failed to get dependency set cache")
     }
 
     pub fn open_workdir_parent(&self) -> Result<Arc<WorkDirectoryParent>> {

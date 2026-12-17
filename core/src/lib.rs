@@ -5,6 +5,7 @@ use chariot_rootfs::{CachedPkgSet, RootFS};
 use crate::{
     buildcache::BuildCache,
     config::{Config, package::PackagePlatform},
+    depset::DepSetCache,
     jobserver::JobServer,
     ledger::Ledger,
     store::Store,
@@ -13,6 +14,7 @@ use crate::{
 
 pub mod buildcache;
 pub mod config;
+pub mod depset;
 pub mod execenv;
 pub mod executor;
 pub mod graph;
@@ -37,6 +39,7 @@ pub struct CoreContext {
     pub store: Arc<Store>,
     pub ledger: Arc<Ledger>,
     pub build_cache: Arc<BuildCache>,
+    pub depset_cache: Option<Arc<DepSetCache>>,
     pub workdir_parent: Arc<WorkDirectoryParent>,
     pub git_pkgset: Option<Arc<CachedPkgSet>>,
     pub wget_pkgset: Option<Arc<CachedPkgSet>>,

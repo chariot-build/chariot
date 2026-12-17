@@ -9,6 +9,7 @@ use crate::{
     CoreContext, bash_command,
     buildcache::BuildDirectory,
     config::{package::Package, source::Source},
+    depset::DepSetRoot,
     execenv::ExecEnv,
     executor::{ExecuteError, Outcome, TaskOutput},
     graph::TaskId,
@@ -61,7 +62,11 @@ pub(crate) fn build(
 
         let exec_env = ExecEnv::assemble(
             ctx,
-            || tracer.package_step(id, PackageStep::InstallDependencies),
+            |key| tracer.depset(id, key),
+            Some(DepSetRoot {
+                category: "install",
+                hash: pkg_content_hash,
+            }),
             pkgset,
             source,
             sources,

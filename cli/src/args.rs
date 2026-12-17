@@ -108,6 +108,9 @@ pub struct PurgeOptions {
     #[arg(long, help = "delete all logs")]
     pub logs: bool,
 
+    #[arg(long, help = "delete all cached dependency sets")]
+    pub depsets: bool,
+
     #[arg(long, help = "delete all package sets")]
     pub pkgsets: bool,
 

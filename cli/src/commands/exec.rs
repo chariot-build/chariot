@@ -28,8 +28,6 @@ use crate::{
     reporter::{Activity, Reporter},
 };
 
-const EXEC_ENV_INSTALL_STEP: &str = "install-dependencies";
-
 pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
     let cache = Cache::get(&exec_options.common_build_opts.config_opts.cache)?;
     let (reporter, render_handle) = Reporter::new(exec_options.common_build_opts.simple_output, cache.logs().start_run());
@@ -122,7 +120,8 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
         |id| {
             ExecEnv::assemble(
                 &ctx,
-                || reporter.step(id, EXEC_ENV_INSTALL_STEP),
+                |key| reporter.depset(id, key),
+                None,
                 pkgset,
                 source,
                 &sources,

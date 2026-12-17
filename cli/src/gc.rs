@@ -31,6 +31,7 @@ pub struct PurgeTargets {
     pub store: bool,
     pub build_dirs: bool,
     pub logs: bool,
+    pub depsets: bool,
     pub pkgsets: bool,
     pub package_cache: bool,
 }
@@ -40,6 +41,7 @@ pub struct GcPlan {
     pub store: Option<Sweep>,
     pub build_dirs: Option<Sweep>,
     pub logs: Option<LogsSweep>,
+    pub depsets: Option<Sweep>,
     pub pkgsets: Option<Sweep>,
     pub package_cache: bool,
 }
@@ -50,6 +52,7 @@ pub struct GcReport {
     pub store: Option<usize>,
     pub build_dirs: Option<usize>,
     pub logs: Option<usize>,
+    pub depsets: Option<usize>,
     pub pkgsets: Option<(usize, usize, usize)>,
     pub package_cache: Option<bool>,
 }
@@ -64,6 +67,7 @@ impl GcPlan {
                 max_age: logs.max_age,
                 keep: logs.keep,
             }),
+            depsets: Some(Sweep::Unreferenced),
             pkgsets: Some(Sweep::Unreferenced),
             package_cache: config.package_cache(),
         }
@@ -78,13 +82,14 @@ impl GcPlan {
                 max_age: Some(Duration::ZERO),
                 keep: Some(0),
             }),
+            depsets: targets.depsets.then_some(Sweep::All),
             pkgsets: targets.pkgsets.then_some(Sweep::All),
             package_cache: targets.package_cache,
         }
     }
 
     pub fn touches_cache(&self) -> bool {
-        self.profiles.is_some() || self.store.is_some() || self.build_dirs.is_some() || self.logs.is_some()
+        self.profiles.is_some() || self.store.is_some() || self.build_dirs.is_some() || self.logs.is_some() || self.depsets.is_some()
     }
 
     pub fn touches_rootfs(&self) -> bool {
@@ -144,6 +149,21 @@ pub fn collect_cache(plan: &GcPlan, cache: &Cache, report: &mut GcReport) -> Res
         );
     }
 
+    if let Some(sweep) = &plan.depsets {
+        let live_hashes = match sweep {
+            Sweep::All => HashSet::new(),
+            Sweep::Unreferenced => cache.1.all_cached_hashes()?,
+        };
+        let live_refs = live_hashes.iter().map(|(cat, hash)| (cat.as_str(), *hash)).collect::<HashSet<_>>();
+
+        report.depsets = Some(
+            cache
+                .open_depset_cache(false)?
+                .prune(&live_refs)
+                .context("Failed to prune dependency sets")?,
+        );
+    }
+
     if let Some(sweep) = &plan.logs {
         report.logs = Some(cache.logs().prune(sweep.max_age, sweep.keep).context("Failed to prune logs")?);
     }
@@ -174,6 +194,9 @@ impl GcReport {
         }
         if let Some(removed) = self.build_dirs {
             println!("build dirs:    removed {removed}");
+        }
+        if let Some(removed) = self.depsets {
+            println!("dep sets:      removed {removed}");
         }
         if let Some(removed) = self.logs {
             println!("logs:          removed {removed} runs");

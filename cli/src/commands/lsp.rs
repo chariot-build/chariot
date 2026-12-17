@@ -94,7 +94,8 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
     eprintln!("Assembling execution environment");
     let exec_env = ExecEnv::assemble(
         &ctx,
-        || Box::new(stderr()),
+        |_| Box::new(stderr()),
+        None,
         pkgset,
         source.clone(),
         &sources,
@@ -143,7 +144,11 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
         .collect();
 
     let mut merged_source_workdirs = Vec::new();
-    let mut mappings = vec![(exec_env.sysroot.path(), PathBuf::from(EXECENV_SYSROOT_DIRECTORY_PATH))];
+    let mut mappings = exec_env
+        .sysroot
+        .iter()
+        .map(|sysroot| (sysroot.path(), PathBuf::from(EXECENV_SYSROOT_DIRECTORY_PATH)))
+        .collect::<Vec<_>>();
     let mut source_map_mounts = Vec::new();
 
     for (source, dest, paths) in iter::chain(

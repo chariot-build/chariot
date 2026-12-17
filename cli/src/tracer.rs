@@ -77,11 +77,17 @@ impl Tracer for TaskTracer {
         }
     }
 
+    fn depset(&self, id: TaskId, key: u128) -> Box<dyn Write> {
+        match self.activity(id) {
+            Some(activity) => self.reporter.depset(activity, key),
+            None => Box::new(sink()),
+        }
+    }
+
     fn package_step(&self, id: TaskId, step: PackageStep) -> Box<dyn Write> {
         self.step(
             id,
             match step {
-                PackageStep::InstallDependencies => "install-dependencies",
                 PackageStep::Configure => "configure",
                 PackageStep::Build => "build",
                 PackageStep::Install => "install",
@@ -96,7 +102,6 @@ impl Tracer for TaskTracer {
             match step {
                 SourceStep::FetchBase => "fetch",
                 SourceStep::Patch => "patch",
-                SourceStep::PrepareInstallDependencies => "prepare-install-dependencies",
                 SourceStep::Prepare => "prepare",
             },
         )

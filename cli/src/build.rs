@@ -156,6 +156,10 @@ pub fn prepare_build(
     let store = Arc::new(cache.open_store()?);
     let ledger = Arc::new(cache.open_ledger()?);
     let build_cache = Arc::new(cache.open_build_cache()?);
+    let depset_cache = match local_config.depsets.enable_cache {
+        true => Some(Arc::new(cache.open_depset_cache(local_config.depsets.dedup())?)),
+        false => None,
+    };
 
     let mut binary_to_pkgset = reporter.activity(
         Activity {
@@ -207,6 +211,7 @@ pub fn prepare_build(
         ledger,
         workdir_parent,
         build_cache,
+        depset_cache,
         rootfs,
     };
 

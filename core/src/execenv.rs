@@ -19,7 +19,7 @@ use crate::{
         package::{Package, PackagePlatform},
         source::Source,
     },
-    workdir::WorkDirectory,
+    depset::{DepSet, DepSetError, DepSetRoot, DepSetSpec},
     xbps::{InstallablePackage, XBPSPackageInstallError, install_packages},
 };
 
@@ -37,8 +37,84 @@ pub enum CreateExecEnvError {
     PackageInstall {
         platform: PackagePlatform,
         names: Vec<String>,
-        source: XBPSPackageInstallError,
+        source: DepSetError<XBPSPackageInstallError>,
     },
+}
+
+fn get_depset(
+    ctx: &CoreContext,
+    platform: PackagePlatform,
+    arch: &str,
+    pkgset: Option<&CachedPkgSet>,
+    packages: &[(&Package, Vec<PathBuf>)],
+    root: Option<DepSetRoot>,
+    install_logger: &mut impl FnMut(u128) -> Box<dyn Write>,
+) -> Result<DepSet, CreateExecEnvError> {
+    assert!(packages.iter().all(|(pkg, _)| pkg.platform == platform));
+
+    let mut installable_packages = packages
+        .iter()
+        .map(|(pkg, paths)| InstallablePackage {
+            name: &pkg.name,
+            version: &pkg.version,
+            revision: pkg.revision,
+            repo_dirs: paths.clone(),
+        })
+        .collect::<Vec<_>>();
+    installable_packages.sort_by_key(|pkg| (pkg.name, pkg.version, pkg.revision));
+
+    let key = {
+        let mut hasher = Xxh3::new();
+        platform.hash(&mut hasher);
+        arch.hash(&mut hasher);
+        for pkg in &installable_packages {
+            pkg.name.hash(&mut hasher);
+            pkg.version.hash(&mut hasher);
+            pkg.revision.hash(&mut hasher);
+            for repo_dir in &pkg.repo_dirs {
+                repo_dir.file_name().hash(&mut hasher);
+            }
+        }
+        if platform == PackagePlatform::Host {
+            pkgset.map(CachedPkgSet::hash).hash(&mut hasher);
+            ctx.rootfs.get_manifest_spec().hash(&mut hasher);
+        }
+        hasher.digest128()
+    };
+
+    let mut members = installable_packages
+        .iter()
+        .flat_map(|pkg| &pkg.repo_dirs)
+        .filter_map(|repo_dir| repo_dir.file_name())
+        .map(|name| name.to_string_lossy().to_string())
+        .collect::<Vec<_>>();
+    members.sort();
+    members.dedup();
+
+    let spec = DepSetSpec {
+        platform,
+        key,
+        members,
+        root,
+    };
+
+    DepSet::get(ctx.depset_cache.as_deref(), &ctx.workdir_parent, spec, |path| {
+        install_packages(
+            ctx,
+            pkgset,
+            &installable_packages,
+            arch,
+            path,
+            platform == PackagePlatform::Host,
+            false,
+            &mut install_logger(key),
+        )
+    })
+    .map_err(|err| CreateExecEnvError::PackageInstall {
+        platform,
+        names: packages.iter().map(|(pkg, _)| pkg.name.clone()).collect(),
+        source: err,
+    })
 }
 
 pub struct ExecEnv<'a> {
@@ -46,8 +122,8 @@ pub struct ExecEnv<'a> {
     pub pkgset: Option<Arc<CachedPkgSet>>,
     pub source: Option<Vec<PathBuf>>,
     pub sources: HashMap<String, Vec<PathBuf>>,
-    pub sysroot: WorkDirectory,
-    pub tool_overlay: Option<WorkDirectory>,
+    pub sysroot: Option<DepSet>,
+    pub tool_overlay: Option<DepSet>,
     pub root_readonly: bool,
     pub root_rw_overlay: Option<OverlayUpperDirectory>,
 }
@@ -55,7 +131,8 @@ pub struct ExecEnv<'a> {
 impl<'a> ExecEnv<'a> {
     pub fn assemble(
         ctx: &'a CoreContext,
-        mut install_logger: impl FnMut() -> Box<dyn Write>,
+        mut install_logger: impl FnMut(u128) -> Box<dyn Write>,
+        depset_root: Option<DepSetRoot>,
         pkgset: Option<Arc<CachedPkgSet>>,
         source: Option<(&Source, Vec<PathBuf>)>,
         sources: &[(&Source, Vec<PathBuf>)],
@@ -64,69 +141,30 @@ impl<'a> ExecEnv<'a> {
         root_readonly: bool,
         root_rw_overlay: Option<OverlayUpperDirectory>,
     ) -> Result<ExecEnv<'a>, CreateExecEnvError> {
-        let sysroot = WorkDirectory::create(&ctx.workdir_parent)?;
-        if !target_packages.is_empty() {
-            assert!(target_packages.iter().all(|(pkg, _)| pkg.platform == PackagePlatform::Target));
-            let installable_packages = target_packages
-                .iter()
-                .map(|(pkg, paths)| InstallablePackage {
-                    name: &pkg.name,
-                    version: &pkg.version,
-                    revision: pkg.revision,
-                    repo_dirs: paths.clone(),
-                })
-                .collect::<Vec<_>>();
-
-            let mut logger = install_logger();
-            install_packages(
+        let sysroot = match target_packages.first() {
+            None => None,
+            Some((first, _)) => Some(get_depset(
                 ctx,
+                PackagePlatform::Target,
+                first.get_arch(),
                 None,
-                &installable_packages,
-                target_packages[0].0.get_arch(),
-                &sysroot.path(),
-                false,
-                false,
-                &mut logger,
-            )
-            .map_err(|err| CreateExecEnvError::PackageInstall {
-                platform: PackagePlatform::Target,
-                names: target_packages.iter().map(|(pkg, _)| pkg.name.clone()).collect(),
-                source: err,
-            })?;
-        }
+                target_packages,
+                depset_root,
+                &mut install_logger,
+            )?),
+        };
 
-        let tool_overlay = if host_tools.is_empty() {
-            None
-        } else {
-            assert!(host_tools.iter().all(|(tool, _)| tool.platform == PackagePlatform::Host));
-            let tool_overlay_workdir = WorkDirectory::create(&ctx.workdir_parent)?;
-            let installable_packages = host_tools
-                .iter()
-                .map(|(tool, paths)| InstallablePackage {
-                    name: &tool.name,
-                    version: &tool.version,
-                    revision: tool.revision,
-                    repo_dirs: paths.clone(),
-                })
-                .collect::<Vec<_>>();
-
-            let mut logger = install_logger();
-            install_packages(
+        let tool_overlay = match host_tools.is_empty() {
+            true => None,
+            false => Some(get_depset(
                 ctx,
-                pkgset.as_deref(),
-                &installable_packages,
+                PackagePlatform::Host,
                 HOST_ARCH,
-                &tool_overlay_workdir.path(),
-                true,
-                false,
-                &mut logger,
-            )
-            .map_err(|err| CreateExecEnvError::PackageInstall {
-                platform: PackagePlatform::Host,
-                names: host_tools.iter().map(|(tool, _)| tool.name.clone()).collect(),
-                source: err,
-            })?;
-            Some(tool_overlay_workdir)
+                pkgset.as_deref(),
+                host_tools,
+                depset_root,
+                &mut install_logger,
+            )?),
         };
 
         Ok(Self {
@@ -163,14 +201,14 @@ impl<'a> ExecEnv<'a> {
             }
         }
 
-        hash_directory(self.sysroot.path(), &mut hasher)?;
-
-        match &self.tool_overlay {
-            Some(tool_overlay) => {
-                hasher.write_u8(1);
-                hash_directory(tool_overlay.path(), &mut hasher)?;
+        for depset in [&self.sysroot, &self.tool_overlay] {
+            match depset {
+                Some(depset) => {
+                    hasher.write_u8(1);
+                    hasher.write_u128(depset.key());
+                }
+                None => hasher.write_u8(0),
             }
-            None => hasher.write_u8(0),
         }
 
         Ok(hasher.digest128())
@@ -209,13 +247,27 @@ impl<'a> ExecEnv<'a> {
         })
         .collect::<Vec<_>>();
 
-        let sysroot_mount = Mount {
-            dest: PathBuf::from(EXECENV_SYSROOT_DIRECTORY_PATH),
-            kind: MountKind::Bind {
-                from: self.sysroot.path(),
-                read_only: false,
-                is_file: false,
-            },
+        let sysroot_mounts = match &self.sysroot {
+            Some(sysroot) => vec![Mount {
+                dest: PathBuf::from(EXECENV_SYSROOT_DIRECTORY_PATH),
+                kind: MountKind::Bind {
+                    from: sysroot.path(),
+                    read_only: true,
+                    is_file: false,
+                },
+            }],
+            None => vec![
+                Mount {
+                    dest: PathBuf::from(EXECENV_SYSROOT_DIRECTORY_PATH),
+                    kind: MountKind::FS {
+                        fstype: String::from("tmpfs"),
+                    },
+                },
+                Mount {
+                    dest: PathBuf::from(EXECENV_SYSROOT_DIRECTORY_PATH),
+                    kind: MountKind::Remount { readonly: true },
+                },
+            ],
         };
 
         let jobserver_mount = Mount {
@@ -243,7 +295,9 @@ impl<'a> ExecEnv<'a> {
         for source_mount in &source_mounts {
             final_mounts.push(source_mount);
         }
-        final_mounts.push(&sysroot_mount);
+        for sysroot_mount in &sysroot_mounts {
+            final_mounts.push(sysroot_mount);
+        }
         final_mounts.push(&jobserver_mount);
         for mount in mounts {
             final_mounts.push(mount);
@@ -281,7 +335,7 @@ impl<'a> ExecEnv<'a> {
             self.root_rw_overlay.clone(),
             match &self.tool_overlay {
                 None => Vec::new(),
-                Some(workdir) => vec![workdir.path()],
+                Some(depset) => vec![depset.path()],
             },
         )
     }

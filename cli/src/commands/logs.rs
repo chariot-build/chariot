@@ -38,7 +38,7 @@ struct Run<'a> {
 impl Run<'_> {
     fn display_name(&self) -> &str {
         match self.kind {
-            LogKind::Pkgset => &self.log.hash[..self.log.hash.len().min(PKGSET_NAME_LENGTH)],
+            LogKind::Pkgset | LogKind::Depset => &self.log.hash[..self.log.hash.len().min(PKGSET_NAME_LENGTH)],
             _ => self.name.as_deref().unwrap_or(&self.log.hash),
         }
     }

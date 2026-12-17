@@ -32,6 +32,7 @@ use crate::{
 const FAILURE_LOG_MAX_LINES: usize = 100;
 const FAILURE_LOG_MAX_BYTES: u64 = 256 * 1024;
 const PKGSET_LOG_STEP: &str = "pull";
+const DEPSET_LOG_STEP: &str = "install";
 const RENDER_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ValueEnum)]
@@ -42,6 +43,7 @@ pub enum LogKind {
     Source,
     Rootfs,
     Pkgset,
+    Depset,
 }
 
 impl LogKind {
@@ -52,6 +54,7 @@ impl LogKind {
             Self::Source => "source",
             Self::Rootfs => "rootfs",
             Self::Pkgset => "pkgset",
+            Self::Depset => "depset",
         }
     }
 
@@ -62,6 +65,7 @@ impl LogKind {
             Self::Source => "source",
             Self::Rootfs => "rootfs",
             Self::Pkgset => "package set",
+            Self::Depset => "dependency set",
         }
     }
 
@@ -113,6 +117,13 @@ impl LogRef {
 
     pub fn pkgset(hash: u128) -> Self {
         Self { kind: LogKind::Pkgset, hash }
+    }
+
+    pub fn depset(key: u128) -> Self {
+        Self {
+            kind: LogKind::Depset,
+            hash: key,
+        }
     }
 }
 
@@ -277,6 +288,10 @@ impl Reporter {
 
     pub fn pkgset(&self, id: ActivityId, hash: u128) -> Box<dyn Write> {
         self.writer(id, Some(LogRef::pkgset(hash)), PKGSET_LOG_STEP)
+    }
+
+    pub fn depset(&self, id: ActivityId, key: u128) -> Box<dyn Write> {
+        self.writer(id, Some(LogRef::depset(key)), DEPSET_LOG_STEP)
     }
 
     pub fn warn(&self, message: &str) {

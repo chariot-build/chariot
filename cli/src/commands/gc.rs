@@ -43,16 +43,18 @@ pub fn run_purge(options: PurgeOptions) -> Result<()> {
         store,
         build_dirs,
         logs,
+        depsets,
         pkgsets,
         package_cache,
     } = options;
 
-    let all = !(profiles || store || build_dirs || logs || pkgsets || package_cache);
+    let all = !(profiles || store || build_dirs || logs || depsets || pkgsets || package_cache);
     let plan = GcPlan::purge(PurgeTargets {
         profiles: all || profiles,
         store: all || store,
         build_dirs: all || build_dirs,
         logs: all || logs,
+        depsets: all || depsets,
         pkgsets: all || pkgsets,
         package_cache: all || package_cache,
     });

@@ -15,6 +15,7 @@ use crate::{
         package::Package,
         source::{Source, SourceBase},
     },
+    depset::DepSetRoot,
     execenv::ExecEnv,
     executor::{ExecuteError, Outcome, TaskOutput},
     graph::TaskId,
@@ -157,7 +158,11 @@ pub(crate) fn fetch(
 
     let exec_env = ExecEnv::assemble(
         ctx,
-        || tracer.source_step(id, SourceStep::PrepareInstallDependencies),
+        |key| tracer.depset(id, key),
+        Some(DepSetRoot {
+            category: "source.prepare",
+            hash: prepare_hash,
+        }),
         pkgset,
         None,
         sources,

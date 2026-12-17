@@ -147,10 +147,24 @@ impl GcConfig {
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
+pub struct DepSetsConfig {
+    pub enable_cache: bool,
+    pub enable_dedup: Option<bool>,
+}
+
+impl DepSetsConfig {
+    pub fn dedup(&self) -> bool {
+        self.enable_dedup.unwrap_or(true)
+    }
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
 pub struct CliConfig {
     pub pkgs: HashMap<String, PackageConfig>,
     pub tools: HashMap<String, PackageConfig>,
     pub source_overrides: HashMap<String, OverrideConfig>,
+    pub depsets: DepSetsConfig,
     pub gc: GcConfig,
 }
 
