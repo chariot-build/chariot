@@ -4,7 +4,7 @@ use std::{
     fs::{File, create_dir_all, metadata, remove_dir, remove_file, write},
     io::{ErrorKind, Write},
     os::{
-        fd::{AsFd, AsRawFd, OwnedFd, RawFd},
+        fd::{AsFd, AsRawFd, BorrowedFd, OwnedFd, RawFd},
         unix::ffi::OsStrExt,
     },
     panic,
@@ -73,49 +73,17 @@ impl Command {
     }
 }
 
-enum StderrDest {
-    Pipe(OwnedFd),
-    MergeWithStdout,
-    Null,
-}
-
-// Closes every descriptor inherited from the build process except stdio and
-// `extra`, which holds the pipe ends the program is going to be wired up to.
-//
-// Only the innermost process of the fork chain execs, so `O_CLOEXEC` never
-// fires for the supervisors in between. Without this they keep a copy of every
-// descriptor the build process had open, including locks taken by other task
-// threads: an flock lives as long as the last copy of its descriptor, so those
-// locks would stay held for as long as the container runs.
-fn close_inherited_fds(extra: [Option<RawFd>; 2]) {
-    // Stdio is kept open: the supervisors report panics through stderr, and a
-    // piped stdin arrives on descriptor zero.
-    let mut keep = [0, 1, 2, 0, 0];
-    let mut kept = 3;
-    for fd in extra.into_iter().flatten() {
-        keep[kept] = fd;
-        kept += 1;
-    }
-
-    let keep = &mut keep[..kept];
-    keep.sort_unstable();
-
-    // Closing the gaps between the kept descriptors avoids having to move them
-    // to fixed numbers first.
-    let mut low: RawFd = 0;
-    for &fd in keep.iter() {
-        if fd > low {
-            close_fd_range(low as c_uint, (fd - 1) as c_uint);
-        }
-        low = fd + 1;
-    }
-    close_fd_range(low as c_uint, c_uint::MAX);
-}
-
-fn close_fd_range(from: c_uint, to: c_uint) {
-    // A single syscall, which is what makes this usable after forking from a
-    // multithreaded process; walking `/proc/self/fd` would not be.
-    unsafe { libc::syscall(libc::SYS_close_range, from, to, 0) };
+struct Sandbox<'a> {
+    rootfs_path: &'a Path,
+    uid: Uid,
+    gid: Gid,
+    cwd: &'a Path,
+    mounts: &'a [&'a Mount],
+    command: &'a Command,
+    network_isolation: bool,
+    pipe_stdin: bool,
+    stdout: Option<RawFd>,
+    stderr: Option<RawFd>,
 }
 
 type Stream<'a> = (OwnedFd, &'a mut dyn Write);
@@ -153,6 +121,59 @@ fn forward_output(mut streams: Vec<Stream>) -> Result<(), RuntimeError> {
     Ok(())
 }
 
+pub(crate) fn runtime_execute_bare(
+    rootfs_path: &Path,
+    uid: Uid,
+    gid: Gid,
+    cwd: &Path,
+    mounts: &[&Mount],
+    command: &Command,
+    network_isolation: bool,
+    pipe_stdin: bool,
+    stdout: Option<&mut dyn Write>,
+    stderr: StderrTarget<'_>,
+) -> Result<i32, RuntimeError> {
+    let mut streams = Vec::with_capacity(2);
+    let stdout = stdout.map(|writer| capture(&mut streams, writer)).transpose()?;
+    let (stderr, merge_stderr) = match stderr {
+        StderrTarget::Capture(writer) => (Some(capture(&mut streams, writer)?), false),
+        StderrTarget::Merge => (None, true),
+        StderrTarget::Discard => (None, false),
+    };
+
+    let stdout_fd = stdout.as_ref().map(|fd| fd.as_raw_fd());
+    let stderr_fd = match &stderr {
+        Some(fd) => Some(fd.as_raw_fd()),
+        None if merge_stderr => stdout_fd,
+        None => None,
+    };
+
+    match unsafe { fork() }.map_err(|errno| RuntimeError::Fork { errno })? {
+        ForkResult::Parent { child } => {
+            drop((stdout, stderr));
+            forward_output(streams)?;
+            let status = wait(child).map_err(|errno| RuntimeError::WaitPID { errno })?;
+            exit_code(status).ok_or(RuntimeError::InvalidWaitStatus { status })
+        }
+        ForkResult::Child => {
+            close_inherited_fds([stdout_fd, stderr_fd]);
+            Sandbox {
+                rootfs_path,
+                uid,
+                gid,
+                cwd,
+                mounts,
+                command,
+                network_isolation,
+                pipe_stdin,
+                stdout: stdout_fd,
+                stderr: stderr_fd,
+            }
+            .enter_user_namespace()
+        }
+    }
+}
+
 fn wait(pid: Pid) -> nix::Result<WaitStatus> {
     loop {
         match waitpid(pid, None) {
@@ -174,278 +195,174 @@ fn exit(code: i32) -> ! {
     unsafe { libc::_exit(code) }
 }
 
-pub(super) fn runtime_execute_bare(
-    rootfs_path: impl AsRef<Path>,
-    uid: Uid,
-    gid: Gid,
-    cwd: impl AsRef<Path>,
-    mounts: Vec<&Mount>,
-    command: &Command,
-    network_isolation: bool,
-    pipe_stdin: bool,
-    stdout: Option<&mut dyn Write>,
-    stderr: StderrTarget<'_>,
-) -> Result<i32, RuntimeError> {
-    let mut streams = Vec::with_capacity(2);
-    let stdout_write = stdout.map(|writer| capture(&mut streams, writer)).transpose()?;
-    let (stderr_write, merge_stderr) = match stderr {
-        StderrTarget::Capture(writer) => (Some(capture(&mut streams, writer)?), false),
-        StderrTarget::Merge => (None, true),
-        StderrTarget::Discard => (None, false),
-    };
-
-    let fork_result = unsafe { fork() }.map_err(|errno| RuntimeError::Fork { errno })?;
-    match fork_result {
-        ForkResult::Parent { child: child_pid } => {
-            drop((stdout_write, stderr_write));
-            forward_output(streams)?;
-            let status = wait(child_pid).map_err(|errno| RuntimeError::WaitPID { errno })?;
-            exit_code(status).ok_or(RuntimeError::InvalidWaitStatus { status })
-        }
-        ForkResult::Child => {
-            let stderr_fd = match stderr_write {
-                Some(write_fd) => StderrDest::Pipe(write_fd),
-                None if merge_stderr && stdout_write.is_some() => StderrDest::MergeWithStdout,
-                None => StderrDest::Null,
-            };
-            let stdout_fd = stdout_write;
-
-            close_inherited_fds([
-                stdout_fd.as_ref().map(|fd| fd.as_raw_fd()),
-                match &stderr_fd {
-                    StderrDest::Pipe(fd) => Some(fd.as_raw_fd()),
-                    StderrDest::MergeWithStdout | StderrDest::Null => None,
-                },
-            ]);
-
-            child(
-                rootfs_path,
-                network_isolation,
-                uid,
-                gid,
-                cwd.as_ref(),
-                mounts,
-                command,
-                pipe_stdin,
-                stdout_fd,
-                stderr_fd,
-            )
-        }
-    }
+fn supervise(child: Pid) -> ! {
+    let status = wait(child).expect("waitpid failed");
+    exit(exit_code(status).expect("waitpid returned invalid wait status"))
 }
 
-fn child(
-    rootfs_path: impl AsRef<Path>,
-    network_isolation: bool,
-    uid: Uid,
-    gid: Gid,
-    cwd: &Path,
-    mounts: Vec<&Mount>,
-    command: &Command,
-    pipe_stdin: bool,
-    stdout_fd: Option<OwnedFd>,
-    stderr_fd: StderrDest,
-) -> ! {
-    panic::set_hook(Box::new(|info| {
+fn set_panic_hook(stage: &'static str) {
+    panic::set_hook(Box::new(move |info| {
         eprintln!(
-            "Chariot runtime (child process) panic `{}`",
+            "Chariot runtime ({stage} process) panic `{}`",
             info.payload_as_str().unwrap_or("no message")
         );
         exit(1);
     }));
-
-    let euid = geteuid();
-    let egid = getegid();
-
-    unshare(CloneFlags::CLONE_NEWUSER | CloneFlags::CLONE_NEWPID).expect("unshare user and pid failed");
-
-    write("/proc/self/setgroups", "deny").expect("setgroups write failed");
-    write("/proc/self/gid_map", format!("{} {} 1", gid, egid)).expect("gid_map write failed");
-    write("/proc/self/uid_map", format!("{} {} 1", uid, euid)).expect("uid_map write failed");
-
-    setgid(gid).expect("setgid failed");
-    setuid(uid).expect("setuid failed");
-
-    let fork_result = unsafe { fork() }.expect("init process fork failed");
-    match fork_result {
-        ForkResult::Parent { child: child_pid } => {
-            let status = waitpid(child_pid, None).expect("waitpid failed");
-
-            if let Some(code) = exit_code(status) {
-                exit(code);
-            }
-
-            panic!("waitpid returned invalid wait status");
-        }
-        ForkResult::Child => init(rootfs_path, network_isolation, cwd, mounts, command, pipe_stdin, stdout_fd, stderr_fd),
-    }
 }
 
-fn init(
-    rootfs_path: impl AsRef<Path>,
-    network_isolation: bool,
-    cwd: &Path,
-    mounts: Vec<&Mount>,
-    command: &Command,
-    pipe_stdin: bool,
-    stdout_fd: Option<OwnedFd>,
-    stderr_fd: StderrDest,
-) -> ! {
-    panic::set_hook(Box::new(|info| {
-        eprintln!("Chariot runtime (init process) panic `{}`", info.payload_as_str().unwrap_or("no message"));
-        exit(1);
-    }));
-
-    unshare(CloneFlags::CLONE_NEWNS).expect("unshare mounts failed");
-    if network_isolation {
-        unshare(CloneFlags::CLONE_NEWNET).expect("unshare network failed");
+fn close_inherited_fds(extra: [Option<RawFd>; 2]) {
+    fn close_fd_range(from: c_uint, to: c_uint) {
+        unsafe { libc::syscall(libc::SYS_close_range, from, to, 0) };
     }
 
-    mount(None::<&str>, "/", None::<&str>, MsFlags::MS_REC | MsFlags::MS_PRIVATE, None::<&str>).expect("private mount of `/` failed");
+    let mut keep = [0, 1, 2, 0, 0];
+    let mut kept = 3;
+    for fd in extra.into_iter().flatten() {
+        keep[kept] = fd;
+        kept += 1;
+    }
 
-    // Helpers
-    let relative_rootfs_path = |path: &Path| -> PathBuf {
-        let mut rootfs_relative_path = rootfs_path.as_ref().to_path_buf();
+    let keep = &mut keep[..kept];
+    keep.sort_unstable();
 
+    let mut low: RawFd = 0;
+    for &fd in keep.iter() {
+        if fd > low {
+            close_fd_range(low as c_uint, (fd - 1) as c_uint);
+        }
+        low = fd + 1;
+    }
+    close_fd_range(low as c_uint, c_uint::MAX);
+}
+
+impl Sandbox<'_> {
+    fn enter_user_namespace(&self) -> ! {
+        set_panic_hook("child");
+
+        let euid = geteuid();
+        let egid = getegid();
+
+        unshare(CloneFlags::CLONE_NEWUSER | CloneFlags::CLONE_NEWPID).expect("unshare user and pid failed");
+
+        write("/proc/self/setgroups", "deny").expect("setgroups write failed");
+        write("/proc/self/gid_map", format!("{} {} 1", self.gid, egid)).expect("gid_map write failed");
+        write("/proc/self/uid_map", format!("{} {} 1", self.uid, euid)).expect("uid_map write failed");
+
+        setgid(self.gid).expect("setgid failed");
+        setuid(self.uid).expect("setuid failed");
+
+        match unsafe { fork() }.expect("init process fork failed") {
+            ForkResult::Parent { child } => supervise(child),
+            ForkResult::Child => self.init(),
+        }
+    }
+
+    fn init(&self) -> ! {
+        set_panic_hook("init");
+
+        unshare(CloneFlags::CLONE_NEWNS).expect("unshare mounts failed");
+        if self.network_isolation {
+            unshare(CloneFlags::CLONE_NEWNET).expect("unshare network failed");
+        }
+
+        mount(None::<&str>, "/", None::<&str>, MsFlags::MS_REC | MsFlags::MS_PRIVATE, None::<&str>).expect("private mount of `/` failed");
+
+        for mount in self.mounts {
+            let dest = self.in_rootfs(&mount.dest);
+            ensure_mountpoint(&dest, mount);
+            apply_mount(&dest, mount);
+        }
+
+        chdir(self.rootfs_path).expect("rootfs chdir failed");
+        pivot_root(".", ".").expect("pivot_root failed");
+        umount2(".", MntFlags::MNT_DETACH).expect("old root unmount failed");
+        chdir(&Path::new("/").join(self.cwd)).expect("cwd chdir failed");
+
+        match unsafe { fork() }.expect("program fork failed") {
+            ForkResult::Parent { child } => supervise(child),
+            ForkResult::Child => self.program(),
+        }
+    }
+
+    fn program(&self) -> ! {
+        set_panic_hook("program");
+
+        let dev_null = File::options().read(true).write(true).open("/dev/null").expect("open /dev/null failed");
+        let output = |fd: Option<RawFd>| fd.map_or(dev_null.as_fd(), |fd| unsafe { BorrowedFd::borrow_raw(fd) });
+
+        if !self.pipe_stdin {
+            dup2_stdin(&dev_null).expect("dup2 stdin failed");
+        }
+        dup2_stdout(output(self.stdout)).expect("dup2 stdout failed");
+        dup2_stderr(output(self.stderr)).expect("dup2 stderr failed");
+
+        let errno = self.command.exec();
+        panic!("error while executing program: {errno}");
+    }
+
+    fn in_rootfs(&self, path: &Path) -> PathBuf {
+        let mut result = self.rootfs_path.to_path_buf();
         for component in path.components() {
             match component {
                 Component::Prefix(_) | Component::RootDir | Component::CurDir => {}
-                Component::ParentDir => rootfs_relative_path.push(Component::ParentDir),
-                Component::Normal(component) => rootfs_relative_path.push(component),
+                Component::ParentDir | Component::Normal(_) => result.push(component),
             }
         }
-
-        rootfs_relative_path
-    };
-
-    let ensure_mountpoint = |mount: &Mount| {
-        let is_file = match mount.kind {
-            MountKind::Bind { is_file, .. } => is_file,
-            _ => false,
-        };
-
-        let path = relative_rootfs_path(&mount.dest);
-        match metadata(&path) {
-            Ok(meta) => match (is_file, meta.is_dir()) {
-                (true, true) => remove_dir(&path).expect("prepare_mount failed: remove_dir failed"),
-                (false, false) => remove_file(&path).expect("prepare_mount failed: remove_file failed"),
-                _ => return,
-            },
-            Err(err) if err.kind() == ErrorKind::NotFound => {}
-            Err(err) => panic!("prepare_mount failed: metadata failed: {err}"),
-        }
-
-        if is_file {
-            if let Some(parent) = path.parent() {
-                create_dir_all(parent).expect("prepare_mount failed: parent creation failed");
-            }
-            File::create(&path).expect("prepare_mount failed: file creation failed");
-        } else {
-            create_dir_all(&path).expect("prepare_mount failed: dir creation failed");
-        }
-    };
-
-    let do_mount = |mount_config: &Mount| {
-        let dest_path = relative_rootfs_path(&mount_config.dest);
-        match &mount_config.kind {
-            MountKind::Bind { from, read_only, .. } => {
-                mount(Some(from), &dest_path, None::<&str>, MsFlags::MS_BIND | MsFlags::MS_REC, None::<&str>).expect("configured bind mount failed");
-                if *read_only {
-                    mount(
-                        None::<&str>,
-                        &dest_path,
-                        None::<&str>,
-                        MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY,
-                        None::<&str>,
-                    )
-                    .expect("configured bind mount failed (readonly remount)");
-                }
-            }
-            MountKind::Remount { readonly } => {
-                let mut flags = MsFlags::MS_BIND | MsFlags::MS_REMOUNT;
-                if *readonly {
-                    flags |= MsFlags::MS_RDONLY;
-                }
-
-                mount(None::<&str>, &relative_rootfs_path(&mount_config.dest), None::<&str>, flags, None::<&str>).expect("configured remount failed");
-            }
-            MountKind::FS { fstype } => {
-                mount(None::<&str>, &dest_path, Some(fstype.as_str()), MsFlags::empty(), None::<&str>).expect("configured fs mount failed");
-            }
-            MountKind::OverlayFS(overlay) => {
-                mount(
-                    None::<&str>,
-                    &dest_path,
-                    Some("overlay"),
-                    MsFlags::empty(),
-                    Some(overlay.data_string().as_os_str()),
-                )
-                .expect("configured overlayfs mount failed");
-            }
-        }
-    };
-
-    // Create mounts
-    for mount in &mounts {
-        ensure_mountpoint(mount);
-        do_mount(mount);
+        result
     }
-
-    // Enter rootfs
-    chdir(rootfs_path.as_ref()).expect("rootfs chdir failed");
-    pivot_root(".", ".").expect("pivot_root failed");
-    umount2(".", MntFlags::MNT_DETACH).expect("old root unmount failed");
-    chdir(&Path::new("/").join(cwd)).expect("cwd chdir failed");
-
-    // Run program
-    match unsafe { fork() }.expect("program fork failed") {
-        ForkResult::Parent { child: child_pid } => {
-            let status = waitpid(child_pid, None).expect("waitpid failed");
-
-            if let Some(code) = exit_code(status) {
-                exit(code);
-            }
-
-            panic!("waitpid returned invalid wait status");
-        }
-        ForkResult::Child => program(command, pipe_stdin, stdout_fd, stderr_fd),
-    };
 }
 
-fn program(command: &Command, pipe_stdin: bool, stdout_fd: Option<OwnedFd>, stderr_fd: StderrDest) -> ! {
-    panic::set_hook(Box::new(|info| {
-        eprintln!(
-            "Chariot runtime (program process) panic `{}`",
-            info.payload_as_str().unwrap_or("no message")
-        );
-        exit(1);
-    }));
+fn ensure_mountpoint(path: &Path, mount: &Mount) {
+    let is_file = matches!(mount.kind, MountKind::Bind { is_file: true, .. });
 
-    if !pipe_stdin {
-        let dev_null = File::options().read(true).open("/dev/null").expect("open /dev/null failed");
-        dup2_stdin(dev_null.as_fd()).expect("dup2 stdin failed");
+    match metadata(path) {
+        Ok(meta) => match (is_file, meta.is_dir()) {
+            (true, true) => remove_dir(path).expect("prepare_mount failed: remove_dir failed"),
+            (false, false) => remove_file(path).expect("prepare_mount failed: remove_file failed"),
+            _ => return,
+        },
+        Err(err) if err.kind() == ErrorKind::NotFound => {}
+        Err(err) => panic!("prepare_mount failed: metadata failed: {err}"),
     }
 
-    match &stdout_fd {
-        Some(fd) => dup2_stdout(fd.as_fd()).expect("dup2 stdout failed"),
-        None => {
-            let dev_null = File::options().write(true).open("/dev/null").expect("open /dev/null failed");
-            dup2_stdout(dev_null.as_fd()).expect("dup2 stdout failed");
+    if is_file {
+        if let Some(parent) = path.parent() {
+            create_dir_all(parent).expect("prepare_mount failed: parent creation failed");
+        }
+        File::create(path).expect("prepare_mount failed: file creation failed");
+    } else {
+        create_dir_all(path).expect("prepare_mount failed: dir creation failed");
+    }
+}
+
+fn apply_mount(dest: &Path, config: &Mount) {
+    let remount_flags = |read_only: bool| match read_only {
+        true => MsFlags::MS_BIND | MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY,
+        false => MsFlags::MS_BIND | MsFlags::MS_REMOUNT,
+    };
+
+    match &config.kind {
+        MountKind::Bind { from, read_only, .. } => {
+            mount(Some(from), dest, None::<&str>, MsFlags::MS_BIND | MsFlags::MS_REC, None::<&str>).expect("configured bind mount failed");
+            if *read_only {
+                mount(None::<&str>, dest, None::<&str>, remount_flags(true), None::<&str>).expect("configured bind mount failed (readonly remount)");
+            }
+        }
+        MountKind::Remount { readonly } => {
+            mount(None::<&str>, dest, None::<&str>, remount_flags(*readonly), None::<&str>).expect("configured remount failed");
+        }
+        MountKind::FS { fstype } => {
+            mount(None::<&str>, dest, Some(fstype.as_str()), MsFlags::empty(), None::<&str>).expect("configured fs mount failed");
+        }
+        MountKind::OverlayFS(overlay) => {
+            mount(
+                None::<&str>,
+                dest,
+                Some("overlay"),
+                MsFlags::empty(),
+                Some(overlay.data_string().as_os_str()),
+            )
+            .expect("configured overlayfs mount failed");
         }
     }
-
-    match stderr_fd {
-        StderrDest::Pipe(fd) => dup2_stderr(fd.as_fd()).expect("dup2 stderr failed"),
-        StderrDest::MergeWithStdout => {
-            let fd = stdout_fd.as_ref().expect("stderr merge requested without a stdout pipe");
-            dup2_stderr(fd.as_fd()).expect("dup2 stderr failed");
-        }
-        StderrDest::Null => {
-            let dev_null = File::options().write(true).open("/dev/null").expect("open /dev/null failed");
-            dup2_stderr(dev_null.as_fd()).expect("dup2 stderr failed");
-        }
-    }
-
-    let errno = command.exec();
-    panic!("error while executing program: {errno}");
 }

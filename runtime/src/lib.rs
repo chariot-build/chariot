@@ -5,6 +5,7 @@ use std::{
     fmt::{self, Debug, Display, Formatter},
     fs::canonicalize,
     io::{self, Write},
+    iter,
     path::{Path, PathBuf},
 };
 
@@ -16,7 +17,7 @@ use nix::{
 
 use crate::runtime::{Command, runtime_execute_bare};
 
-#[cfg(not(all(target_os = "linux")))]
+#[cfg(not(target_os = "linux"))]
 compile_error!("Chariot runtime only supports linux.");
 
 const FILESYSTEMS: &[(&str, &str)] = &[
@@ -106,15 +107,14 @@ impl Display for RuntimeError {
 
 impl Overlay {
     fn data_string(&self) -> OsString {
-        let mut data = OsString::new();
-        data.push("lowerdir=");
-        match self.lower_directories.first() {
-            Some(dir) => data.push(&dir),
-            None => panic!("Overlay must contain at least one lower directory"),
-        }
-        for lower_dir in self.lower_directories.iter().skip(1) {
-            data.push(":");
-            data.push(lower_dir);
+        assert!(!self.lower_directories.is_empty(), "Overlay must contain at least one lower directory");
+
+        let mut data = OsString::from("lowerdir=");
+        for (i, dir) in self.lower_directories.iter().enumerate() {
+            if i > 0 {
+                data.push(":");
+            }
+            data.push(dir);
         }
         if let Some(upper) = &self.upper_directory {
             data.push(",upperdir=");
@@ -124,6 +124,26 @@ impl Overlay {
         }
         data.push(",userxattr");
         data
+    }
+}
+
+impl Mount {
+    fn bind(dest: impl Into<PathBuf>, from: impl Into<PathBuf>, read_only: bool, is_file: bool) -> Self {
+        Self {
+            dest: dest.into(),
+            kind: MountKind::Bind {
+                from: from.into(),
+                read_only,
+                is_file,
+            },
+        }
+    }
+
+    fn fs(dest: impl Into<PathBuf>, fstype: &str) -> Self {
+        Self {
+            dest: dest.into(),
+            kind: MountKind::FS { fstype: fstype.to_string() },
+        }
     }
 }
 
@@ -142,96 +162,52 @@ pub fn runtime_execute(
     stderr: StderrTarget<'_>,
     args: Vec<impl AsRef<str>>,
 ) -> Result<i32, RuntimeError> {
-    let mut default_env: HashMap<&OsStr, &OsStr> = HashMap::new();
-    default_env.insert("HOME".as_ref(), cwd.as_ref().as_os_str());
-
-    let mut default_env_add = |key: &'static str, value: &'static str| default_env.insert(key.as_ref(), value.as_ref());
-
-    if uid == 0 {
-        default_env_add("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin");
-    } else {
-        default_env_add("PATH", "/usr/local/bin:/usr/bin:/bin");
-    }
-    default_env_add("LD_LIBRARY_PATH", "/usr/local/lib64:/usr/local/lib:/usr/lib64:/usr/lib");
-    default_env_add("LANG", "en_US.UTF-8");
-    default_env_add("TERM", "xterm-256color");
-
-    for (k, v) in environment.iter() {
-        default_env.insert(k.as_ref().as_ref(), v.as_ref().as_ref());
-    }
-
-    let command = Command::new(args.iter().map(|arg| arg.as_ref()), &default_env)?;
-
-    let mut additional_mounts: Vec<Mount> = Vec::new();
-
-    if !network_isolation {
-        if let Ok(resolv_conf_path) = canonicalize(RESOLV_CONF_PATH) {
-            additional_mounts.push(Mount {
-                dest: PathBuf::from(RESOLV_CONF_PATH),
-                kind: MountKind::Bind {
-                    from: resolv_conf_path,
-                    read_only: true,
-                    is_file: true,
-                },
-            });
-        }
-    }
-
-    for device_mount in BOUND_DEVICE_FILES {
-        let path = PathBuf::from("/dev").join(device_mount);
-        additional_mounts.push(Mount {
-            dest: path.clone(),
-            kind: MountKind::Bind {
-                from: path,
-                read_only: false,
-                is_file: true,
-            },
-        });
-    }
-
-    for (path, fs) in FILESYSTEMS {
-        additional_mounts.push(Mount {
-            dest: PathBuf::from(path),
-            kind: MountKind::FS { fstype: String::from(*fs) },
-        });
-    }
-
-    let rootfs_mounts = Mount {
-        dest: PathBuf::new(),
-        kind: MountKind::Bind {
-            from: rootfs_path.as_ref().to_path_buf(),
-            read_only: true,
-            is_file: false,
-        },
+    let path = match uid {
+        0 => "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin",
+        _ => "/usr/local/bin:/usr/bin:/bin",
     };
+    let mut env: HashMap<&OsStr, &OsStr> = HashMap::from([
+        ("HOME".as_ref(), cwd.as_ref().as_os_str()),
+        ("PATH".as_ref(), path.as_ref()),
+        ("LD_LIBRARY_PATH".as_ref(), "/usr/local/lib64:/usr/local/lib:/usr/lib64:/usr/lib".as_ref()),
+        ("LANG".as_ref(), "en_US.UTF-8".as_ref()),
+        ("TERM".as_ref(), "xterm-256color".as_ref()),
+    ]);
+    env.extend(environment.iter().map(|(k, v)| (OsStr::new(k.as_ref()), OsStr::new(v.as_ref()))));
 
-    let rootfs_remount = Mount {
+    let command = Command::new(args.iter().map(|arg| arg.as_ref()), &env)?;
+
+    let mut system_mounts = Vec::new();
+    if !network_isolation && let Ok(resolv_conf) = canonicalize(RESOLV_CONF_PATH) {
+        system_mounts.push(Mount::bind(RESOLV_CONF_PATH, resolv_conf, true, true));
+    }
+    for device in BOUND_DEVICE_FILES {
+        let path = Path::new("/dev").join(device);
+        system_mounts.push(Mount::bind(&path, &path, false, true));
+    }
+    for (path, fstype) in FILESYSTEMS {
+        system_mounts.push(Mount::fs(path, fstype));
+    }
+
+    let root_bind = Mount::bind("", rootfs_path.as_ref(), true, false);
+    let root_remount = Mount {
         dest: PathBuf::new(),
         kind: MountKind::Remount { readonly: root_readonly },
     };
 
-    let mut final_mounts = vec![&rootfs_mounts];
-
-    for mount in early_mounts {
-        final_mounts.push(mount);
-    }
-
-    for mount in &additional_mounts {
-        final_mounts.push(mount);
-    }
-
-    for mount in late_mounts {
-        final_mounts.push(mount);
-    }
-
-    final_mounts.push(&rootfs_remount);
+    let mounts: Vec<&Mount> = iter::once(&root_bind)
+        .chain(early_mounts.iter().copied())
+        .chain(&system_mounts)
+        .chain(late_mounts.iter().copied())
+        .chain(iter::once(&root_remount))
+        .collect();
 
     runtime_execute_bare(
         rootfs_path.as_ref(),
         Uid::from_raw(uid),
         Gid::from_raw(gid),
         cwd.as_ref(),
-        final_mounts,
+        &mounts,
         &command,
         network_isolation,
         stdin,
