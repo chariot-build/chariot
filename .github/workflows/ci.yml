@@ -5,6 +5,10 @@ on:
     branches: [main, dev]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,6 +20,7 @@ concurrency:
 jobs:
   build:
     name: Build
+    if: ${{ !inputs.release }}
     runs-on: ubuntu-latest
 
     steps:
@@ -39,6 +44,7 @@ jobs:
 
   clippy:
     name: Clippy
+    if: ${{ !inputs.release }}
     runs-on: ubuntu-latest
 
     steps:

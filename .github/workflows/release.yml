@@ -12,6 +12,8 @@ jobs:
     checks:
         name: Checks
         uses: ./.github/workflows/ci.yml
+        with:
+            release: true
 
     release:
         needs: checks
