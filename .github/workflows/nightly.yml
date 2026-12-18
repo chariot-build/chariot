@@ -17,31 +17,32 @@ jobs:
               with:
                   fetch-depth: 0
 
-            - name: Get Deps
+            - name: Check Tags
+              id: check
               run: |
-                  [ -z "$(git tag --points-at HEAD --list '????-??-??')" ] || exit 0
-                  sudo apt-get update && sudo apt-get install -y musl-tools
-                  rustup target add x86_64-unknown-linux-musl
+                  if [ -n "$(git tag --points-at HEAD --list '????-??-??' 'v[0-9]*')" ]; then
+                      echo "skip=true" >> "$GITHUB_OUTPUT"
+                  fi
 
             - name: Build
-              env:
-                  CC_x86_64_unknown_linux_musl: musl-gcc
-              run: |
-                  [ -z "$(git tag --points-at HEAD --list '????-??-??')" ] || exit 0
-                  cargo build --release --locked --target x86_64-unknown-linux-musl
+              if: steps.check.outputs.skip != 'true'
+              uses: ./.github/actions/build-musl
 
             - name: Release
+              if: steps.check.outputs.skip != 'true'
               env:
                   GH_TOKEN: ${{ github.token }}
               run: |
-                  [ -z "$(git tag --points-at HEAD --list '????-??-??')" ] || exit 0
-
-                  mv target/x86_64-unknown-linux-musl/release/chariot chariot-linux-x86_64
+                  args=()
+                  prev="$(git describe --tags --abbrev=0 --match '????-??-??' --match 'v[0-9]*' HEAD 2>/dev/null || true)"
+                  [ -z "$prev" ] || args+=(--notes-start-tag "$prev")
 
                   tag="$(date -u +%Y-%m-%d)"
-                  gh release create "$tag" chariot-linux-x86_64 \
-                    --title "$tag"                              \
-                    --target "$GITHUB_SHA"                      \
-                    --prerelease                                \
-                    --latest=false                              \
-                    --generate-notes
+                  gh release create "$tag"                              \
+                    chariot-linux-x86_64 chariot-linux-x86_64.sha256    \
+                    --title "$tag"                                      \
+                    --target "$GITHUB_SHA"                              \
+                    --prerelease                                        \
+                    --latest=false                                      \
+                    --generate-notes                                    \
+                    "${args[@]}"

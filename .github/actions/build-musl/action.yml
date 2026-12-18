@@ -1,0 +1,31 @@
+name: Build musl
+description: Build the static x86_64 musl binary as chariot-linux-x86_64 with its sha256
+
+inputs:
+    save-cache:
+        description: Whether to save the cargo cache after the build
+        default: "true"
+
+runs:
+    using: composite
+
+    steps:
+        - name: Get Deps
+          shell: bash
+          run: |
+              sudo apt-get update && sudo apt-get install -y musl-tools
+              rustup target add x86_64-unknown-linux-musl
+
+        - uses: Swatinem/rust-cache@v2
+          with:
+              shared-key: release-musl
+              save-if: ${{ inputs.save-cache }}
+
+        - name: Build
+          shell: bash
+          env:
+              CC_x86_64_unknown_linux_musl: musl-gcc
+          run: |
+              cargo build --release --locked --target x86_64-unknown-linux-musl
+              mv target/x86_64-unknown-linux-musl/release/chariot chariot-linux-x86_64
+              sha256sum chariot-linux-x86_64 > chariot-linux-x86_64.sha256
