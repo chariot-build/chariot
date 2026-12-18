@@ -67,3 +67,13 @@ jobs:
                 echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
         fi
+
+  deny:
+    name: Deny
+    runs-on: ubuntu-latest
+
+    steps:
+    - uses: actions/checkout@v7
+
+    - name: Check Dependencies
+      uses: EmbarkStudios/cargo-deny-action@v2
