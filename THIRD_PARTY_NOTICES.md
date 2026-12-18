@@ -4,7 +4,7 @@ This project uses the following third-party crates.
 
 ## Overview
 
-- [MIT License](#MIT) (204 crates)
+- [MIT License](#MIT) (209 crates)
 - [Unicode License v3](#Unicode-3.0) (19 crates)
 - [BSD 3-Clause &quot;New&quot; or &quot;Revised&quot; License](#BSD-3-Clause) (15 crates)
 - [ISC License](#ISC) (4 crates)
@@ -223,9 +223,9 @@ pub(crate) static GB18030_2022_OVERRIDE_BYTES: [[u8; 2]; 18] = [
 
 **Used by:**
 
-- [zstd-safe 7.4.2](https://github.com/gyscos/zstd-rs)
+- [zstd-safe 8.4.0](https://github.com/gyscos/zstd-rs)
 - [zstd-sys 2.2.0+zstd.1.6.0](https://github.com/gyscos/zstd-rs)
-- [zstd 0.13.6](https://github.com/gyscos/zstd-rs)
+- [zstd 0.14.5](https://github.com/gyscos/zstd-rs)
 
 ```text
 BSD 3-Clause License
@@ -764,7 +764,7 @@ DEALINGS IN THE SOFTWARE.
 
 **Used by:**
 
-- [mlua 0.11.6](https://github.com/mlua-rs/mlua)
+- [mlua 0.12.3](https://github.com/mlua-rs/mlua)
 
 ```text
 Both mlua and rlua are distributed under the MIT license, which is reproduced
@@ -1159,8 +1159,8 @@ DEALINGS IN THE SOFTWARE.
 
 **Used by:**
 
-- [libsqlite3-sys 0.38.2](https://github.com/rusqlite/rusqlite)
-- [rusqlite 0.40.2](https://github.com/rusqlite/rusqlite)
+- [libsqlite3-sys 0.40.0](https://github.com/rusqlite/rusqlite)
+- [rusqlite 0.43.0](https://github.com/rusqlite/rusqlite)
 
 ```text
 Copyright (c) 2014 The rusqlite developers
@@ -1584,7 +1584,6 @@ DEALINGS IN THE SOFTWARE.
 
 **Used by:**
 
-- [hashbrown 0.16.1](https://github.com/rust-lang/hashbrown)
 - [hashbrown 0.17.2](https://github.com/rust-lang/hashbrown)
 
 ```text
@@ -3475,7 +3474,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 **Used by:**
 
-- [luajit-src 210.6.6+707c12b](https://github.com/mlua-rs/luajit-src-rs)
+- [luajit-src 210.7.5+63c8f1a](https://github.com/mlua-rs/luajit-src-rs)
 
 ```text
 MIT License
@@ -3580,7 +3579,42 @@ SOFTWARE.
 
 **Used by:**
 
-- [sqlite-wasm-rs 0.5.5](https://github.com/Spxg/sqlite-wasm-rs)
+- [maybe-dangling 0.1.2](https://github.com/danielhenrymantilla/maybe-dangling.rs)
+
+```text
+MIT License
+
+Copyright (c) 2023 Daniel Henry-Mantilla <daniel.henry.mantilla@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+```
+
+---
+
+## MIT License
+
+<a id="MIT"></a>
+
+**Used by:**
+
+- [sqlite-wasm-rs 0.6.3](https://github.com/Spxg/sqlite-wasm-rs)
 
 ```text
 MIT License
@@ -3618,10 +3652,10 @@ SOFTWARE.
 - [jni-macros 0.22.4](https://github.com/jni-rs/jni-rs)
 - [jni-sys-macros 0.4.1](https://github.com/jni-rs/jni-sys)
 - [jni 0.22.4](https://github.com/jni-rs/jni-rs)
-- [lua-src 550.0.0](https://github.com/mlua-rs/lua-src-rs)
-- [mlua-sys 0.10.0](https://github.com/mlua-rs/mlua)
+- [lua-src 551.1.1](https://github.com/mlua-rs/lua-src-rs)
+- [mlua-sys 0.14.0](https://github.com/mlua-rs/mlua)
 - [r-efi 6.0.0](https://github.com/r-efi/r-efi)
-- [rsqlite-vfs 0.1.1](https://crates.io/crates/rsqlite-vfs)
+- [rsqlite-vfs 0.2.0](https://github.com/Spxg/sqlite-wasm-rs)
 - [rustls-platform-verifier-android 0.2.0](https://github.com/rustls/rustls-platform-verifier)
 - [windows-link 0.2.1](https://github.com/microsoft/windows-rs)
 - [windows-registry 0.6.1](https://github.com/microsoft/windows-rs)
@@ -3771,6 +3805,8 @@ DEALINGS IN THE SOFTWARE.
 - [linux-raw-sys 0.12.1](https://github.com/sunfishcode/linux-raw-sys)
 - [once_cell 1.21.4](https://github.com/matklad/once_cell)
 - [pin-project-lite 0.2.18](https://github.com/taiki-e/pin-project-lite)
+- [portable-atomic-util 0.2.8](https://github.com/taiki-e/portable-atomic-util)
+- [portable-atomic 1.15.0](https://github.com/taiki-e/portable-atomic)
 - [proc-macro2 1.0.107](https://github.com/dtolnay/proc-macro2)
 - [quote 1.0.47](https://github.com/dtolnay/quote)
 - [rustix 1.1.6](https://github.com/bytecodealliance/rustix)
@@ -3779,7 +3815,8 @@ DEALINGS IN THE SOFTWARE.
 - [serde 1.0.229](https://github.com/serde-rs/serde)
 - [serde_core 1.0.229](https://github.com/serde-rs/serde)
 - [serde_derive 1.0.229](https://github.com/serde-rs/serde)
-- [serde_json 1.0.154](https://github.com/serde-rs/json)
+- [serde_ignored 0.1.14](https://github.com/dtolnay/serde-ignored)
+- [serde_json 1.0.157](https://github.com/serde-rs/json)
 - [simd_cesu8 1.2.0](https://github.com/seancroach/simd_cesu8)
 - [syn 2.0.119](https://github.com/dtolnay/syn)
 - [syn 3.0.10](https://github.com/dtolnay/syn)
@@ -3957,6 +3994,8 @@ SOFTWARE.
 
 **Used by:**
 
+- [jiff-core 0.1.8](https://github.com/BurntSushi/jiff)
+- [jiff 0.2.46](https://github.com/BurntSushi/jiff)
 - [memchr 2.8.3](https://github.com/BurntSushi/memchr)
 - [walkdir 2.5.1](https://github.com/BurntSushi/walkdir)
 
@@ -3993,7 +4032,7 @@ THE SOFTWARE.
 
 **Used by:**
 
-- [nix 0.31.4](https://github.com/nix-rust/nix)
+- [nix 0.32.0](https://github.com/nix-rust/nix)
 
 ```text
 The MIT License (MIT)
@@ -4967,4 +5006,5 @@ the following restrictions:
 ```
 
 ---
+
 
