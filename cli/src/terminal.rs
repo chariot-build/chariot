@@ -265,8 +265,8 @@ fn is_terminator(b: &u8) -> bool {
 fn sanitize(str: &str) -> String {
     let str = strip_ansi_codes(str);
     let mut out = String::new();
-    let mut chars = str.chars().peekable();
-    while let Some(c) = chars.next() {
+    let chars = str.chars().peekable();
+    for c in chars {
         match c {
             '\t' => out.push(' '),
             c if c.is_control() => {}

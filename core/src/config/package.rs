@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    fmt,
     hash::{Hash, Hasher},
     sync::Arc,
 };
@@ -17,12 +18,12 @@ pub enum PackagePlatform {
     Target,
 }
 
-impl ToString for PackagePlatform {
-    fn to_string(&self) -> String {
-        match self {
-            Self::Host => String::from("host"),
-            Self::Target => String::from("target"),
-        }
+impl fmt::Display for PackagePlatform {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Host => "host",
+            Self::Target => "target",
+        })
     }
 }
 

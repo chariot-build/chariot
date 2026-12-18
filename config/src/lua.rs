@@ -182,7 +182,7 @@ pub fn eval_lua_config(
         let project_root = project_root.as_ref().to_path_buf();
         lua.create_function(move |_, path: PathBuf| {
             let project_root_relative_path = join_soft(&project_root, &path);
-            Ok(read_to_string(project_root_relative_path).map_err(|err| Error::ExternalError(Arc::new(err)))?)
+            read_to_string(project_root_relative_path).map_err(|err| Error::ExternalError(Arc::new(err)))
         })?
     })?;
     chariot_table.set("list_dir", {
@@ -290,7 +290,7 @@ pub fn eval_lua_config(
 
                 let source = Arc::new(Source {
                     name,
-                    base: base,
+                    base,
                     patches: match (patches, source_override.map(|o| o.patched)) {
                         (Some(patches), None) | (Some(patches), Some(true)) => patches,
                         _ => Vec::new(),
@@ -343,11 +343,7 @@ pub fn eval_lua_config(
                 .iter()
                 .any(|pkg| pkg.name == name && pkg.platform == platform)
             {
-                return Err(Error::runtime(format!(
-                    "a {} package with the name `{}` already exists",
-                    platform.to_string(),
-                    name
-                )));
+                return Err(Error::runtime(format!("a {} package with the name `{}` already exists", platform, name)));
             }
 
             let environment_variables = environment_variables

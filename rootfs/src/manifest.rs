@@ -144,13 +144,11 @@ impl Manifest {
                 .send()?
                 .error_for_status()?
                 .read_to_string(&mut str)
-                .map_err(|err| ManifestFetchError::MalformedData(err))?;
+                .map_err(ManifestFetchError::MalformedData)?;
             str
         };
 
-        let manifest_table = manifest_data
-            .parse::<toml::Table>()
-            .map_err(|err| ManifestFetchError::MalformedManifest(err))?;
+        let manifest_table = manifest_data.parse::<toml::Table>().map_err(ManifestFetchError::MalformedManifest)?;
 
         let manifest_version = match manifest_table.get(MANIFEST_KEY_VERSION).and_then(|err| err.as_integer()) {
             None => return Err(ManifestFetchError::InvalidManifestVersion),
@@ -177,7 +175,7 @@ impl Manifest {
             });
         }
 
-        let manifest = toml::from_str::<Manifest>(&manifest_data).map_err(|err| ManifestFetchError::MalformedManifest(err))?;
+        let manifest = toml::from_str::<Manifest>(&manifest_data).map_err(ManifestFetchError::MalformedManifest)?;
 
         if !manifest.commands.setup.contains(PLACEHOLDER_ROOT_PACKAGES) {
             return Err(ManifestFetchError::SetupMissingRootPackagesPlaceholder);

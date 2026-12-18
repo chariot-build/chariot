@@ -72,13 +72,13 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
         .dependencies
         .packages
         .iter()
-        .map(|pkg| (pkg.as_ref(), manager.package_install_paths(&pkg)))
+        .map(|pkg| (pkg.as_ref(), manager.package_install_paths(pkg)))
         .collect();
     let host_tools: Vec<(&Package, Vec<PathBuf>)> = build_env_pkg
         .dependencies
         .tools
         .iter()
-        .map(|pkg| (pkg.as_ref(), manager.package_install_paths(&pkg)))
+        .map(|pkg| (pkg.as_ref(), manager.package_install_paths(pkg)))
         .collect();
     let sources: Vec<(&Source, Vec<PathBuf>)> = build_env_pkg
         .dependencies

@@ -150,7 +150,7 @@ pub fn package_create(
         vec![
             "bash",
             "-c",
-            format!("xbps-create --built-with chariot --architecture \"$XBPS_TARGET_ARCH\" --pkgver \"$PKG_NAME-${{PKG_VER}}_$PKG_REV\" --desc \"Package $PKG_NAME built by chariot\" --dependencies \"$PKG_RDEPS\" /chariot/xbps/package").as_str(),
+            "xbps-create --built-with chariot --architecture \"$XBPS_TARGET_ARCH\" --pkgver \"$PKG_NAME-${PKG_VER}_$PKG_REV\" --desc \"Package $PKG_NAME built by chariot\" --dependencies \"$PKG_RDEPS\" /chariot/xbps/package",
         ],
         None,
         true,
@@ -191,11 +191,7 @@ pub fn package_create(
         false,
         Some(logger),
         StderrTarget::Merge,
-        vec![
-            "bash",
-            "-c",
-            format!("xbps-rindex -f -a \"$PKG_NAME-${{PKG_VER}}_$PKG_REV.$XBPS_TARGET_ARCH.xbps\"").as_str(),
-        ],
+        vec!["bash", "-c", "xbps-rindex -f -a \"$PKG_NAME-${PKG_VER}_$PKG_REV.$XBPS_TARGET_ARCH.xbps\""],
         None,
         true,
         None,

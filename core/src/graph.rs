@@ -31,6 +31,10 @@ impl BuildGraph {
         self.nodes.len()
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
     pub fn ids(&self) -> impl Iterator<Item = TaskId> + '_ {
         (0..self.nodes.len()).map(TaskId)
     }

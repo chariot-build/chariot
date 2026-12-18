@@ -13,3 +13,6 @@ toml.workspace = true
 mlua = { version = "0.12.3", features = ["lua55", "vendored", "error-send"] }
 serde = { workspace = true, features = ["derive"] }
 xxhash-rust.workspace = true
+
+[lints]
+workspace = true

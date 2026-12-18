@@ -27,7 +27,7 @@ pub fn run(command: SupportCommand) -> Result<()> {
 }
 
 fn setup_lua_lsp(support_dir: &Path) -> Result<()> {
-    make_path(&support_dir).context("Failed to make LSP support directory")?;
+    make_path(support_dir).context("Failed to make LSP support directory")?;
     for (filename, contents) in [
         ("builtins.lua", EMBEDDED_LUA_FILE_BUILTINS),
         ("helpers.lua", EMBEDDED_LUA_FILE_HELPERS),

@@ -68,7 +68,7 @@ pub fn run(options: RootFSOptions) -> Result<()> {
                     },
                     ps.base.map(abbreviate_hash).unwrap_or(String::new()),
                     depth,
-                    ps.size.map_or(String::from("unknown"), |size| format_size(size)),
+                    ps.size.map_or(String::from("unknown"), format_size),
                     ps.packages.iter().map(|str| str.as_ref()).collect::<Vec<_>>().join(", "),
                 );
             }

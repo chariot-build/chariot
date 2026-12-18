@@ -85,26 +85,26 @@ impl StoreEntry {
         let store_entry_path = store.entry_path(category, hash);
         match rename(workdir.path(), &store_entry_path) {
             Err(err) => {
-                if err.kind() == ErrorKind::DirectoryNotEmpty {
-                    if let Some(entry) = StoreEntry::get(store, category, hash)? {
-                        return Ok(entry);
-                    }
+                if err.kind() == ErrorKind::DirectoryNotEmpty
+                    && let Some(entry) = StoreEntry::get(store, category, hash)?
+                {
+                    return Ok(entry);
                 }
 
-                return Err(FileSystemError::Rename {
+                Err(FileSystemError::Rename {
                     from: workdir.path(),
                     to: store_entry_path,
                     source: err,
-                });
+                })
             }
             Ok(()) => {
                 let lock = workdir.persist();
-                return Ok(StoreEntry {
+                Ok(StoreEntry {
                     _lock: lock.relock_shared_noblock()?,
                     store: store.clone(),
                     category: category.to_string(),
                     hash,
-                });
+                })
             }
         }
     }

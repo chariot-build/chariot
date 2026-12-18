@@ -36,7 +36,7 @@ pub fn find_package<'a>(config: &'a Config, platform: PackagePlatform, name: &st
         .packages
         .iter()
         .find(|pkg| pkg.platform == platform && pkg.name == name)
-        .with_context(|| format!("Could not find {} package `{}`", platform.to_string(), name))
+        .with_context(|| format!("Could not find {} package `{}`", platform, name))
 }
 
 pub fn run_build<'a>(

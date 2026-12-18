@@ -162,10 +162,10 @@ pub fn force_rm_contents(path: impl AsRef<Path>, exceptions: Option<Vec<&str>>) 
     }?;
 
     for entry in entries {
-        if let Some(exceptions) = &exceptions {
-            if exceptions.contains(&entry.file_name().to_string_lossy().as_ref()) {
-                continue;
-            }
+        if let Some(exceptions) = &exceptions
+            && exceptions.contains(&entry.file_name().to_string_lossy().as_ref())
+        {
+            continue;
         }
 
         force_rm(entry.path())?;
@@ -397,10 +397,10 @@ pub fn dir_size(dir: impl AsRef<Path>) -> Result<u64, FileSystemError> {
 
 pub fn move_contents(from: impl AsRef<Path>, to: impl AsRef<Path>, exceptions: Option<Vec<&str>>) -> Result<(), FileSystemError> {
     for entry in dir_entries(from)? {
-        if let Some(exceptions) = &exceptions {
-            if exceptions.contains(&entry.file_name().to_string_lossy().as_ref()) {
-                continue;
-            }
+        if let Some(exceptions) = &exceptions
+            && exceptions.contains(&entry.file_name().to_string_lossy().as_ref())
+        {
+            continue;
         }
 
         let path_from = entry.path();

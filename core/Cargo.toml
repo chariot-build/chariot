@@ -13,3 +13,6 @@ nix = { workspace = true, features = ["fs"] }
 thiserror.workspace = true
 xxhash-rust.workspace = true
 rusqlite.workspace = true
+
+[lints]
+workspace = true

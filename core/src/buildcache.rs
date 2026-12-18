@@ -27,7 +27,7 @@ impl BuildCache {
     }
 
     fn dir_path(&self, platform: PackagePlatform, arch: &str, name: &str) -> PathBuf {
-        self.path.join(format!("{}.{}.{}", platform.to_string(), name, arch))
+        self.path.join(format!("{}.{}.{}", platform, name, arch))
     }
 
     pub fn prune(&self, live: &HashSet<(PackagePlatform, String)>) -> Result<usize, FileSystemError> {
@@ -39,7 +39,7 @@ impl BuildCache {
                 entry
                     .file_name()
                     .to_string_lossy()
-                    .starts_with(format!("{}.{}.", platform.to_string(), name).as_str())
+                    .starts_with(format!("{}.{}.", platform, name).as_str())
             }) {
                 continue;
             }
@@ -70,7 +70,7 @@ impl BuildDirectory {
     fn get(build_cache: &Arc<BuildCache>, platform: PackagePlatform, arch: &str, name: &str, exclusive: bool) -> Result<Self, FileSystemError> {
         let _build_cache_lock = DirLock::shared(&build_cache.path);
 
-        let path = build_cache.dir_path(platform, &arch, &name);
+        let path = build_cache.dir_path(platform, arch, name);
         let content_path = path.join(CONTENT_SUBDIR);
         make_path(&content_path)?;
 

@@ -51,5 +51,5 @@ pub fn read_project_config(path: impl AsRef<Path>) -> Result<ProjectConfig, Conf
         })
     })?;
 
-    Ok(toml::from_str::<ProjectConfig>(&project_config_text).map_err(|err| ConfigError::ParseProjectConfig(err))?)
+    toml::from_str::<ProjectConfig>(&project_config_text).map_err(ConfigError::ParseProjectConfig)
 }

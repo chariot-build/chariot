@@ -29,3 +29,6 @@ rusqlite.workspace = true
 xxhash-rust.workspace = true
 jiff = { version = "0.2", default-features = false, features = ["std"] }
 serde_ignored = "0.1.14"
+
+[lints]
+workspace = true

@@ -8,3 +8,6 @@ license.workspace = true
 [dependencies]
 nix = { workspace = true, features = ["fs", "time"] }
 thiserror.workspace = true
+
+[lints]
+workspace = true

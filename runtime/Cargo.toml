@@ -7,3 +7,6 @@ license.workspace = true
 
 [dependencies]
 nix = { workspace = true, features = ["fs", "mount", "poll", "sched", "user"] }
+
+[lints]
+workspace = true

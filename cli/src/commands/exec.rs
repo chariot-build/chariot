@@ -99,9 +99,7 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
     let target_packages: Vec<(&Package, Vec<PathBuf>)> = packages.iter().map(|&pkg| (pkg.as_ref(), manager.package_install_paths(pkg))).collect();
     let host_tools: Vec<(&Package, Vec<PathBuf>)> = tools.iter().map(|&pkg| (pkg.as_ref(), manager.package_install_paths(pkg))).collect();
     let sources: Vec<(&Source, Vec<PathBuf>)> = source_deps.iter().map(|source| (source.as_ref(), manager.source_paths(source))).collect();
-    let source = build_env_pkg
-        .map(|pkg| pkg.source.as_ref().map(|source| (source.as_ref(), manager.source_paths(source))))
-        .flatten();
+    let source = build_env_pkg.and_then(|pkg| pkg.source.as_ref().map(|source| (source.as_ref(), manager.source_paths(source))));
 
     let mountpoint_overlay_workdir = WorkDirectory::create(&ctx.workdir_parent)?;
     let mountpoint_overlay_overlay_path = mountpoint_overlay_workdir.path().join("mountpoint_overlay");
@@ -165,7 +163,7 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
     }
 
     if let Some(pkg) = build_env_pkg
-        && !mounts.iter().any(|mount| mount.dest == PathBuf::from(PACKAGE_BUILD_DIR))
+        && !mounts.iter().any(|mount| mount.dest == *PACKAGE_BUILD_DIR)
     {
         let build_dir = BuildDirectory::get_ro(&ctx.build_cache, pkg.platform, pkg.get_arch(), &pkg.name)
             .with_context(|| format!("Failed to get build directory for build_env package `{}`", pkg.name))?;
