@@ -2,7 +2,10 @@ use std::{hash::Hash, path::PathBuf};
 
 use chariot_rootfs::{CachedPkgSet, PkgSet};
 use chariot_runtime::{Mount, MountKind, StderrTarget};
-use chariot_util::{fs::force_rm_contents, hash::hash_directory};
+use chariot_util::{
+    fs::{clamp_mtimes, force_rm_contents},
+    hash::hash_directory,
+};
 use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
@@ -10,7 +13,7 @@ use crate::{
     buildcache::BuildDirectory,
     config::{package::Package, source::Source},
     depset::DepSetRoot,
-    execenv::ExecEnv,
+    execenv::{EXECENV_SOURCE_DATE_EPOCH, ExecEnv},
     executor::{ExecuteError, Outcome, TaskOutput},
     graph::TaskId,
     store::StoreEntry,
@@ -182,6 +185,8 @@ pub(crate) fn build(
         if exit_code != 0 {
             return Err(ExecuteError::Install { exit_code });
         }
+
+        clamp_mtimes(install_workdir.path(), EXECENV_SOURCE_DATE_EPOCH)?;
 
         let store_entry = StoreEntry::from_workdir(&ctx.store, install_workdir, "install", effective_hash)?;
         ctx.ledger.record("install", pkg_content_hash, effective_hash)?;

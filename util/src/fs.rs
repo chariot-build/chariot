@@ -184,6 +184,31 @@ pub fn copy_times(meta: &Metadata, path: impl AsRef<Path>) -> Result<(), FileSys
     })
 }
 
+pub fn clamp_mtimes(path: impl AsRef<Path>, epoch: i64) -> Result<(), FileSystemError> {
+    let meta = symlink_metadata(&path).map_err(|err| FileSystemError::Metadata {
+        path: path.as_ref().to_path_buf(),
+        source: err,
+    })?;
+
+    if meta.is_dir() {
+        for entry in dir_entries(&path)? {
+            clamp_mtimes(entry.path(), epoch)?;
+        }
+    }
+
+    if meta.mtime() > epoch {
+        let mtime = TimeSpec::new(epoch, 0);
+        utimensat(AT_FDCWD, path.as_ref(), &TimeSpec::UTIME_OMIT, &mtime, UtimensatFlags::NoFollowSymlink).map_err(|err| {
+            FileSystemError::SetTimes {
+                path: path.as_ref().to_path_buf(),
+                source: err.into(),
+            }
+        })?;
+    }
+
+    Ok(())
+}
+
 pub fn copy_recursive(src: impl AsRef<Path>, dest: impl AsRef<Path>) -> Result<(), FileSystemError> {
     create_dir_all(&dest).map_err(|err| FileSystemError::CreateDirAll {
         path: dest.as_ref().to_path_buf(),

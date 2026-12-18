@@ -27,6 +27,7 @@ pub const EXECENV_SOURCE_DIRECTORY_PATH: &str = "/chariot/source";
 pub const EXECENV_SOURCES_DIRECTORY_PATH: &str = "/chariot/sources";
 pub const EXECENV_SYSROOT_DIRECTORY_PATH: &str = "/chariot/sysroot";
 pub const EXECENV_JOBSERVER_PATH: &str = "/chariot/jobserver";
+pub const EXECENV_SOURCE_DATE_EPOCH: i64 = 315532800;
 
 #[derive(Debug, Error)]
 pub enum CreateExecEnvError {
@@ -305,12 +306,14 @@ impl<'a> ExecEnv<'a> {
         final_mounts.push(&mountpoint_readonly_remount);
 
         let parallelism_string = self.ctx.parallelism.to_string();
+        let source_date_epoch_string = EXECENV_SOURCE_DATE_EPOCH.to_string();
         let makeflags_string = format!("--jobserver-auth=fifo:{} -j{}", EXECENV_JOBSERVER_PATH, self.ctx.jobserver.total());
 
         let mut base_env = HashMap::from([
             ("SOURCES_DIR", EXECENV_SOURCES_DIRECTORY_PATH),
             ("SYSROOT_DIR", EXECENV_SYSROOT_DIRECTORY_PATH),
             ("PARALLELISM", &parallelism_string),
+            ("SOURCE_DATE_EPOCH", &source_date_epoch_string),
             ("MAKEFLAGS", &makeflags_string),
         ]);
 
