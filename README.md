@@ -1,5 +1,8 @@
 # Chariot
 
+[![Release](https://github.com/chariot-build/chariot/actions/workflows/release.yml/badge.svg)](https://github.com/chariot-build/chariot/actions/workflows/release.yml)
+[![Nightly](https://github.com/chariot-build/chariot/actions/workflows/nightly.yml/badge.svg)](https://github.com/chariot-build/chariot/actions/workflows/nightly.yml)
+
 Chariot is a meta-build system written in Rust that is used for building/bootstrapping operating systems.
 
 ## Features
