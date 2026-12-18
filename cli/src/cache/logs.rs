@@ -12,7 +12,7 @@ use chariot_util::{
     fs::{FileSystemError, dir_entries, force_rm, make_path},
     lock::{DirLock, LockShared, would_block},
 };
-use chrono::{DateTime, NaiveDateTime, Utc};
+use jiff::{Timestamp, civil, tz::TimeZone};
 
 const LOG_SUFFIX: &str = ".log";
 const NAME_SEPARATOR: char = '-';
@@ -38,9 +38,15 @@ impl LogRun {
         parse_run_id(&self.id).unwrap_or((&self.id, 0))
     }
 
-    pub fn started(&self) -> Option<DateTime<Utc>> {
+    pub fn started(&self) -> Option<Timestamp> {
         let (timestamp, _) = parse_run_id(&self.id)?;
-        Some(NaiveDateTime::parse_from_str(timestamp, TIMESTAMP_FORMAT).ok()?.and_utc())
+        Some(
+            civil::DateTime::strptime(TIMESTAMP_FORMAT, timestamp)
+                .ok()?
+                .to_zoned(TimeZone::UTC)
+                .ok()?
+                .timestamp(),
+        )
     }
 }
 
@@ -220,5 +226,8 @@ fn parse_run_id(id: &str) -> Option<(&str, u64)> {
 }
 
 fn format_timestamp(time: SystemTime) -> String {
-    DateTime::<Utc>::from(time).format(TIMESTAMP_FORMAT).to_string()
+    Timestamp::try_from(time)
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+        .strftime(TIMESTAMP_FORMAT)
+        .to_string()
 }

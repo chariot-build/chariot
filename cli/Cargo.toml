@@ -27,5 +27,5 @@ console = "0.16.6"
 dirs = "7.0.0"
 rusqlite.workspace = true
 xxhash-rust.workspace = true
-chrono = { version = "0.4.46", default-features = false, features = ["clock", "std"] }
+jiff = { version = "0.2", default-features = false, features = ["std"] }
 serde_ignored = "0.1.14"

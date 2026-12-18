@@ -9,9 +9,9 @@ use std::{
 
 use anyhow::{Context, Result, bail};
 use chariot_rootfs::{DEFAULT_MANIFESTS_URL, ManifestFetchSpec};
-use chrono::Utc;
 use clap::ValueEnum;
 use console::{Term, measure_text_width, style};
+use jiff::Timestamp;
 
 use crate::{
     args::LogsOptions,
@@ -385,13 +385,13 @@ fn age(run: &LogRun) -> String {
         return String::from("?");
     };
 
-    let seconds = (Utc::now() - started).num_seconds().max(0);
+    let seconds = Timestamp::now().duration_since(started).as_secs().max(0);
     match seconds {
         0..60 => String::from("just now"),
         60..3600 => format!("{}m ago", seconds / 60),
         3600..86400 => format!("{}h ago", seconds / 3600),
         86400..2592000 => format!("{}d ago", seconds / 86400),
-        _ => started.format("%Y-%m-%d").to_string(),
+        _ => started.strftime("%Y-%m-%d").to_string(),
     }
 }
 
