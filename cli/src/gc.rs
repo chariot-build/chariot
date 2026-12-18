@@ -73,6 +73,13 @@ impl GcPlan {
         }
     }
 
+    pub fn auto(config: &GcConfig) -> Self {
+        Self {
+            package_cache: false,
+            ..Self::from_config(config)
+        }
+    }
+
     pub fn purge(targets: PurgeTargets) -> Self {
         Self {
             profiles: targets.profiles.then_some(ProfileSweep::All),

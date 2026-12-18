@@ -35,7 +35,7 @@ pub fn run(build_opts: BuildOptions, local_config: &CliConfig) -> Result<()> {
     }
 
     if local_config.gc.auto() {
-        collect(&GcPlan::from_config(&local_config.gc), &cache, &ctx.rootfs, &mut sink())?;
+        collect(&GcPlan::auto(&local_config.gc), &cache, &ctx.rootfs, &mut sink())?;
     }
 
     Ok(())
