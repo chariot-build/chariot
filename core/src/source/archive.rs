@@ -12,7 +12,7 @@ use thiserror::Error;
 
 use crate::{
     CoreContext, bash_command,
-    config::source::{Archive, ArchiveKind},
+    config::source::Archive,
     workdir::WorkDirectory,
 };
 
@@ -58,9 +58,7 @@ pub fn fetch_archive(ctx: &CoreContext, logger: &mut dyn Write, archive: &Archiv
     extract_archive(
         &ctx.rootfs,
         ctx.bsdtar_pkgset.as_deref(),
-        ctx.unzip_pkgset.as_deref(),
         logger,
-        &archive.kind,
         &archive_path,
         &work_directory.path(),
     )?;
@@ -133,20 +131,10 @@ pub fn download_archive(
 pub fn extract_archive(
     rootfs: &Arc<RootFS>,
     bsdtar_pkgset: Option<&CachedPkgSet>,
-    unzip_pkgset: Option<&CachedPkgSet>,
     logger: &mut dyn Write,
-    kind: &ArchiveKind,
     src: &Path,
     dest: &Path,
 ) -> Result<(), ArchiveFetchError> {
-    let (pkgset, script) = match kind {
-        ArchiveKind::Tar => (
-            bsdtar_pkgset,
-            "bsdtar --no-same-owner --strip-components 1 -x -C /chariot/dest -f /chariot/source",
-        ),
-        ArchiveKind::Zip => (unzip_pkgset, "unzip -o /chariot/source -d /chariot/dest"),
-    };
-
     let exit_code = rootfs.exec(
         "/",
         &vec![
@@ -178,8 +166,8 @@ pub fn extract_archive(
         false,
         Some(logger),
         StderrTarget::Merge,
-        bash_command(script),
-        pkgset,
+        bash_command("bsdtar --no-same-owner --strip-components 1 -x -C /chariot/dest -f /chariot/source"),
+        bsdtar_pkgset,
         true,
         None,
         vec![],
