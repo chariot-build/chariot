@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeSet, HashMap},
     io::{stderr, stdout},
     path::PathBuf,
     sync::Arc,
@@ -14,6 +14,7 @@ use chariot_core::{
         source::Source,
     },
     execenv::ExecEnv,
+    package::PACKAGE_BUILD_DIR,
     workdir::WorkDirectory,
 };
 use chariot_rootfs::{CachedPkgSet, PkgSet, StderrTarget};
@@ -163,6 +164,37 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
         _build_directories.push(build_dir);
     }
 
+    if let Some(pkg) = build_env_pkg
+        && !mounts.iter().any(|mount| mount.dest == PathBuf::from(PACKAGE_BUILD_DIR))
+    {
+        let build_dir = BuildDirectory::get_ro(&ctx.build_cache, pkg.platform, pkg.get_arch(), &pkg.name)
+            .with_context(|| format!("Failed to get build directory for build_env package `{}`", pkg.name))?;
+
+        mounts.push(Mount {
+            dest: PathBuf::from(PACKAGE_BUILD_DIR),
+            kind: MountKind::Bind {
+                from: build_dir.path(),
+                read_only: true,
+                is_file: false,
+            },
+        });
+
+        _build_directories.push(build_dir);
+    }
+
+    let environment: HashMap<&str, &str> = build_env_pkg
+        .into_iter()
+        .flat_map(|pkg| {
+            pkg.global_env
+                .global_environment_variables
+                .iter()
+                .chain(&pkg.environment_variables)
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .chain([("BUILD_DIR", PACKAGE_BUILD_DIR), ("PREFIX", pkg.get_prefix()), ("ARCH", pkg.get_arch())])
+        })
+        .chain(exec_options.env_var.iter().map(|(var, value)| (var.as_str(), value.as_str())))
+        .collect();
+
     drop(render_handle);
 
     let mut stderr_handle = stderr();
@@ -170,7 +202,7 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
     exec_env.exec(
         exec_options.cwd,
         mounts.iter().collect(),
-        &exec_options.env_var.iter().map(|(var, value)| (var.as_str(), value.as_str())).collect(),
+        &environment,
         exec_options.isolate_network,
         exec_options.stdin,
         match exec_options.no_stdout {
