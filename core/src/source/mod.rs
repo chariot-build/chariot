@@ -206,11 +206,11 @@ pub(crate) fn fetch(
                     .map(|(k, v)| (k.as_str(), v.as_str()))
                     .chain([("SOURCE_DIR", "/chariot/source")])
                     .collect(),
-                false,
+                !prepare.script.network,
                 false,
                 Some(&mut logger),
                 StderrTarget::Merge,
-                bash_command(&prepare.script),
+                bash_command(&prepare.script.content),
             )?;
 
             if exit_code != 0 {

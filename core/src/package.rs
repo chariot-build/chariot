@@ -125,11 +125,11 @@ pub(crate) fn build(
                 PACKAGE_BUILD_DIR,
                 vec![&build_mount],
                 &base_env,
-                false,
+                !configure.network,
                 false,
                 Some(&mut logger),
                 StderrTarget::Merge,
-                bash_command(configure),
+                bash_command(&configure.content),
             )?;
 
             if exit_code != 0 {
@@ -143,11 +143,11 @@ pub(crate) fn build(
                 PACKAGE_BUILD_DIR,
                 vec![&build_mount],
                 &base_env,
-                false,
+                !build.network,
                 false,
                 Some(&mut logger),
                 StderrTarget::Merge,
-                bash_command(build),
+                bash_command(&build.content),
             )?;
 
             if exit_code != 0 {
@@ -172,11 +172,11 @@ pub(crate) fn build(
                 },
             ],
             &base_env.into_iter().chain([("INSTALL_DIR", "/chariot/install")]).collect(),
-            false,
+            !package.install.network,
             false,
             Some(&mut logger),
             StderrTarget::Merge,
-            bash_command(&package.install),
+            bash_command(&package.install.content),
         )?;
 
         if exit_code != 0 {

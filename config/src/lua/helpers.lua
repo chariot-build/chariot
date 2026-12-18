@@ -92,8 +92,45 @@ local function list_helper(name, list)
     return list
 end
 
+local function script_helper(name, value, default_network)
+    if type(value) == "string" then
+        return { content = value, network = default_network }
+    end
+
+    if type(value) ~= "table" then
+        error(name .. " must be a string or a table")
+    end
+
+    for k, _ in pairs(value) do
+        if k ~= 1 and k ~= "content" and k ~= "network" then
+            error("unknown key `" .. tostring(k) .. "` in " .. name)
+        end
+    end
+
+    if value[1] ~= nil and value["content"] ~= nil then
+        error(name .. " content must be given either as the first element or as `content`, not both")
+    end
+
+    local content = value["content"]
+    if content == nil then
+        content = value[1]
+    end
+    if type(content) ~= "string" then
+        error(name .. " content must be a string")
+    end
+
+    local network = value["network"]
+    if network == nil then
+        network = default_network
+    elseif type(network) ~= "boolean" then
+        error(name .. " network must be a boolean")
+    end
+
+    return { content = content, network = network }
+end
+
 --- Define a source and return a reference to it.
---- @param tbl { name: string, base: SourceBase, patches?: string[], prepare?: string, dependencies?: Dependency[], env?: table<string, string | number> }
+--- @param tbl { name: string, base: SourceBase, patches?: string[], prepare?: ScriptValue, dependencies?: Dependency[], env?: table<string, string | number> }
 --- @return SourceRef
 function Source(tbl)
     local name = tbl["name"]
@@ -136,7 +173,7 @@ function Source(tbl)
 
     local prepare = nil
     if script ~= nil then
-        prepare = { dependencies = deps or {}, environment_variables = env or {}, script = script }
+        prepare = { dependencies = deps or {}, environment_variables = env or {}, script = script_helper("prepare", script, true) }
     else
         if deps ~= nil then
             warn("prepare skipped, `dependencies` is defined but `script` is not")
@@ -167,9 +204,6 @@ local function pkg_helper(platform, tbl)
         source = { false, "userdata" },
         dependencies = { false, "table" },
         runtime_dependencies = { false, "table" },
-        configure = { false, "string" },
-        build = { false, "string" },
-        install = { true, "string" },
     }
 
     for key, types in pairs(keytypes) do
@@ -182,6 +216,16 @@ local function pkg_helper(platform, tbl)
 
     if pkg["revision"] == nil then
         pkg["revision"] = 1
+    end
+
+    if tbl["install"] == nil then
+        error("install must be defined")
+    end
+
+    for _, key in ipairs({ "configure", "build", "install" }) do
+        if tbl[key] ~= nil then
+            pkg[key] = script_helper(key, tbl[key], false)
+        end
     end
 
     pkg["environment_variables"] = {}
@@ -206,13 +250,13 @@ local function pkg_helper(platform, tbl)
 end
 
 --- Define a target package and return a reference to it.
---- @param pkg { name: string, version: string, revision: number, source: SourceRef?, dependencies?: Dependency[], runtime_dependencies?: PackageRef[], env?: table<string, string | number>, configure?: string, build?: string, install: string }
+--- @param pkg { name: string, version: string, revision: number, source: SourceRef?, dependencies?: Dependency[], runtime_dependencies?: PackageRef[], env?: table<string, string | number>, configure?: ScriptValue, build?: ScriptValue, install: ScriptValue }
 function Package(pkg)
     return pkg_helper("target", pkg)
 end
 
 --- Define a host package and return a reference to it.
---- @param tool { name: string, version: string, revision: number, source: SourceRef?, dependencies?: Dependency[], runtime_dependencies?: PackageRef[], env?: table<string, string | number>, configure?: string, build?: string, install: string }
+--- @param tool { name: string, version: string, revision: number, source: SourceRef?, dependencies?: Dependency[], runtime_dependencies?: PackageRef[], env?: table<string, string | number>, configure?: ScriptValue, build?: ScriptValue, install: ScriptValue }
 function Tool(tool)
     return pkg_helper("host", tool)
 end

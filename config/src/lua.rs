@@ -7,7 +7,7 @@ use std::{
 };
 
 use chariot_core::config::{
-    Config, Dependencies, GlobalEnvironment,
+    Config, Dependencies, GlobalEnvironment, Script,
     package::{Package, PackagePlatform},
     source::{Archive, ArchiveKind, GitSource, LocalSource, Source, SourceBase, SourcePrepare},
 };
@@ -97,6 +97,13 @@ fn parse_dependencies_table(table: Table) -> Result<Dependencies, mlua::Error> {
         }
     }
     Ok(dependencies)
+}
+
+fn parse_script(table: &Table) -> Result<Script, mlua::Error> {
+    Ok(Script {
+        content: table.get::<String>("content").context("`content` must be a string")?,
+        network: table.get::<bool>("network").context("`network` must be a boolean")?,
+    })
 }
 
 fn make_local_source(local_source_storage: &Path, from_path: &Path) -> Result<LocalSource, FileSystemError> {
@@ -257,7 +264,7 @@ pub fn eval_lua_config(
 
                 let prepare = match (prepare, source_override.map(|o| o.prepared)) {
                     (Some(prepare), None) | (Some(prepare), Some(true)) => {
-                        let script = prepare.get::<String>("script").context("`script` must be a string")?;
+                        let script = parse_script(&prepare.get::<Table>("script").context("`script` must be a table")?)?;
                         let dependencies = parse_dependencies_table(prepare.get::<Table>("dependencies").context("`dependencies` must be a table")?)?;
                         let environment_variables = prepare
                             .get::<Table>("environment_variables")
@@ -312,9 +319,17 @@ pub fn eval_lua_config(
             let environment_variables = pkg
                 .get::<Table>("environment_variables")
                 .context("`environment_variables` must be a table")?;
-            let configure = pkg.get::<Option<String>>("configure").context("`configure` must be a string or nil")?;
-            let build = pkg.get::<Option<String>>("build").context("`build` must be a string or nil")?;
-            let install = pkg.get::<String>("install").context("`install` must be a string")?;
+            let configure = pkg
+                .get::<Option<Table>>("configure")
+                .context("`configure` must be a table or nil")?
+                .map(|table| parse_script(&table))
+                .transpose()?;
+            let build = pkg
+                .get::<Option<Table>>("build")
+                .context("`build` must be a table or nil")?
+                .map(|table| parse_script(&table))
+                .transpose()?;
+            let install = parse_script(&pkg.get::<Table>("install").context("`install` must be a table")?)?;
 
             let platform = match platform.as_str() {
                 "host" => PackagePlatform::Host,
@@ -376,9 +391,9 @@ pub fn eval_lua_config(
                 dependencies,
                 runtime_dependencies,
                 environment_variables,
-                configure: configure.map(|configure| configure),
-                build: build.map(|build| build),
-                install: install,
+                configure,
+                build,
+                install,
             });
 
             l.app_data_mut::<ChariotAppData>().unwrap().packages.push(package.clone());

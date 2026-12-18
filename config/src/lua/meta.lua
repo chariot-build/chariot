@@ -20,8 +20,19 @@
 ---@alias Dependency string|SourceRef|PackageRef
 ---@alias Dependencies table<string|integer, Dependency>
 
+---@class ScriptTable
+---@field [1] string?
+---@field content string?
+---@field network boolean?
+
+---@alias ScriptValue string|ScriptTable
+
+---@class ScriptDef
+---@field content string
+---@field network boolean
+
 ---@class SourcePrepare
----@field script string
+---@field script ScriptDef
 ---@field dependencies Dependencies
 ---@field environment_variables table<string, any>
 
@@ -40,9 +51,9 @@
 ---@field dependencies Dependencies
 ---@field runtime_dependencies PackageRef[]
 ---@field environment_variables table<string, any>
----@field configure? string
----@field build? string
----@field install string
+---@field configure? ScriptDef
+---@field build? ScriptDef
+---@field install ScriptDef
 
 --- Table that exposes the Chariot API.
 ---@class ChariotAPI
