@@ -196,7 +196,9 @@ impl CachedPkgSet {
                 continue;
             }
 
-            // TODO: we could choose to only deduplicate against pkgsets that share packages, but base might have to be taken into consideration etc.
+            if other.packages.is_disjoint(&record.packages) {
+                continue;
+            }
 
             deduplicate(rootfs.sub_path(RootFSPath::PackageSetOverlay(other.hash)), &overlay_path, &tmp_path)?;
         }
