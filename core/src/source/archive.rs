@@ -10,11 +10,7 @@ use chariot_runtime::{Mount, MountKind, RuntimeError, StderrTarget};
 use chariot_util::fs::FileSystemError;
 use thiserror::Error;
 
-use crate::{
-    CoreContext, bash_command,
-    config::source::Archive,
-    workdir::WorkDirectory,
-};
+use crate::{CoreContext, bash_command, config::source::Archive, workdir::WorkDirectory};
 
 #[derive(Debug, Error)]
 pub enum ArchiveFetchError {
@@ -55,13 +51,7 @@ pub fn fetch_archive(ctx: &CoreContext, logger: &mut dyn Write, archive: &Archiv
     )?;
 
     let work_directory = WorkDirectory::create(&ctx.workdir_parent)?;
-    extract_archive(
-        &ctx.rootfs,
-        ctx.bsdtar_pkgset.as_deref(),
-        logger,
-        &archive_path,
-        &work_directory.path(),
-    )?;
+    extract_archive(&ctx.rootfs, ctx.bsdtar_pkgset.as_deref(), logger, &archive_path, &work_directory.path())?;
 
     Ok(work_directory)
 }

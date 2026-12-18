@@ -114,7 +114,10 @@ pub fn load_profile_config(
         target_arch: arch,
     });
 
-    let lua_config_path = join_soft(config_dir, project_config.lua_path.clone().unwrap_or(PathBuf::from(DEFAULT_LUA_CONFIG_PATH)));
+    let lua_config_path = join_soft(
+        config_dir,
+        project_config.lua_path.clone().unwrap_or(PathBuf::from(DEFAULT_LUA_CONFIG_PATH)),
+    );
 
     eval_lua_config(
         &lua_config_path,
