@@ -25,7 +25,7 @@ pub struct RootFSConfig {
     pub url: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 pub struct GlobalEnvironment {
     pub target_prefix: Option<String>,
@@ -39,8 +39,9 @@ pub struct GlobalEnvironment {
 #[serde(deny_unknown_fields)]
 pub struct ProjectConfig {
     pub lua_path: Option<PathBuf>,
-    pub global_environment: GlobalEnvironment,
     pub rootfs: RootFSConfig,
+    #[serde(default)]
+    pub global_environment: GlobalEnvironment,
 }
 
 pub fn read_project_config(path: impl AsRef<Path>) -> Result<ProjectConfig, ConfigError> {
