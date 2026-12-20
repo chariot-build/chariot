@@ -6,10 +6,13 @@ use std::{
     sync::Arc,
 };
 
-use chariot_core::config::{
-    Config, Dependencies, GlobalEnvironment, Script,
-    package::{Package, PackagePlatform},
-    source::{Archive, ArchiveKind, GitSource, LocalSource, Source, SourceBase, SourcePrepare},
+use chariot_core::{
+    HOST_ARCH,
+    config::{
+        Config, Dependencies, GlobalEnvironment, Script,
+        package::{Package, PackagePlatform},
+        source::{Archive, ArchiveKind, GitSource, LocalSource, Source, SourceBase, SourcePrepare},
+    },
 };
 use chariot_util::{
     fs::{FileSystemError, copy_recursive, dir_entries, force_rm, join_soft},
@@ -178,6 +181,7 @@ pub fn eval_lua_config(
     chariot_table.set("options", options_table)?;
     chariot_table.set("target_prefix", lua.create_string(&global_environment.target_prefix)?)?;
     chariot_table.set("target_arch", lua.create_string(&global_environment.target_arch)?)?;
+    chariot_table.set("host_arch", lua.create_string(HOST_ARCH)?)?;
     chariot_table.set("read_file", {
         let project_root = project_root.as_ref().to_path_buf();
         lua.create_function(move |_, path: PathBuf| {
