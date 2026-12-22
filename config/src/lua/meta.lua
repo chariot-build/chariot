@@ -4,7 +4,6 @@
 ---@field type '"archive"'
 ---@field url string
 ---@field checksum string
----@field kind '"tar"'
 
 ---@class GitSource
 ---@field type '"git"'

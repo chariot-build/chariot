@@ -11,7 +11,7 @@ use chariot_core::{
     config::{
         Config, Dependencies, GlobalEnvironment, Script,
         package::{Package, PackagePlatform},
-        source::{Archive, ArchiveKind, GitSource, LocalSource, Source, SourceBase, SourcePrepare},
+        source::{Archive, GitSource, LocalSource, Source, SourceBase, SourcePrepare},
     },
 };
 use chariot_util::{
@@ -235,15 +235,8 @@ pub fn eval_lua_config(
                         "archive" => {
                             let url = base.get::<String>("url").context("`url` must be a string")?;
                             let checksum = base.get::<String>("checksum").context("`checksum` must be a string")?;
-                            let kind = base.get::<String>("kind").context("`kind` must be a string")?;
 
-                            let kind = match kind.as_str() {
-                                "tar" => ArchiveKind::Tar,
-                                "zip" => ArchiveKind::Zip,
-                                _ => return Err(Error::runtime(format!("invalid archive kind `{}`", kind))),
-                            };
-
-                            SourceBase::Archive(Archive { url, checksum, kind })
+                            SourceBase::Archive(Archive { url, checksum })
                         }
                         "git" => {
                             let url = base.get::<String>("url").context("`url` must be a string")?;

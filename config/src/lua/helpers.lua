@@ -1,9 +1,8 @@
 --- Create an archive source table.
 --- @param url string
 --- @param checksum string
---- @param kind string?
 --- @return ArchiveSource
-function Archive(url, checksum, kind)
+function Archive(url, checksum)
     if type(url) ~= "string" then
         error("archive url must be a string")
     end
@@ -12,23 +11,10 @@ function Archive(url, checksum, kind)
         error("archive checksum must be a string")
     end
 
-    if kind == nil then
-        local path = url:gsub("[?#].*$", ""):lower()
-
-        if path:match("%.tar%.%w+$") or path:match("%.tgz$") or path:match("%.tar$") then
-            kind = "tar"
-        elseif path:match("%.zip$") then
-            kind = "zip"
-        else
-            error("could not infer archive kind from url: " .. url)
-        end
-    end
-
     return {
         type = "archive",
         url = url,
         checksum = checksum,
-        kind = kind,
     }
 end
 

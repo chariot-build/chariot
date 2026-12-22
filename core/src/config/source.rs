@@ -13,13 +13,6 @@ use crate::config::{CONFIG_VERSION, Dependencies, GlobalEnvironment, Script};
 pub struct Archive {
     pub url: String,
     pub checksum: String,
-    pub kind: ArchiveKind,
-}
-
-#[derive(Debug, Hash)]
-pub enum ArchiveKind {
-    Tar,
-    Zip,
 }
 
 #[derive(Debug, Hash)]

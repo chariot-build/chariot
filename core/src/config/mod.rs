@@ -10,7 +10,7 @@ pub mod source;
 
 /// Describes the config version. If the config format changes
 /// in a backwards incompatible way, this version should be bumped.
-const CONFIG_VERSION: u64 = 11;
+const CONFIG_VERSION: u64 = 12;
 
 #[derive(Debug, Clone, Hash)]
 pub struct Script {
