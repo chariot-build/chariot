@@ -20,7 +20,7 @@ jobs:
             - name: Check Tags
               id: check
               run: |
-                  if [ -n "$(git tag --points-at HEAD --list '????-??-??' 'v[0-9]*')" ]; then
+                  if [ -n "$(git tag --points-at HEAD --list 'nightly/*' 'v[0-9]*')" ]; then
                       echo "skip=true" >> "$GITHUB_OUTPUT"
                   fi
 
@@ -34,10 +34,10 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |
                   args=()
-                  prev="$(git describe --tags --abbrev=0 --match '????-??-??' --match 'v[0-9]*' HEAD 2>/dev/null || true)"
+                  prev="$(git describe --tags --abbrev=0 --match 'nightly/*' --match 'v[0-9]*' HEAD 2>/dev/null || true)"
                   [ -z "$prev" ] || args+=(--notes-start-tag "$prev")
 
-                  tag="$(date -u +%Y-%m-%d)"
+                  tag="nightly/$(date -u +%Y-%m-%d)"
                   gh release create "$tag"                              \
                     chariot-linux-x86_64 chariot-linux-x86_64.sha256    \
                     --title "$tag"                                      \
