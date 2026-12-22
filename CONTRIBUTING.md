@@ -17,8 +17,8 @@ Types:
 ## Workflow
 
 - One logical change per commit; attempt to keep the working tree buildable at each commit.
-- Open a PR against `dev`. Rebase rather than merge to keep history linear.
-- No `--no-verify` / force-push over shared branches.
+- Open a PR against `main`. PRs land with a merge commit, so keep your branch clean. Rebase onto `main` to pick up upstream changes rather than merging `main` into it.
+- One PR should generally stick to one topic.
 
 ## Before submitting
 
