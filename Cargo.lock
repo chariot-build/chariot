@@ -173,7 +173,7 @@ dependencies = [
 
 [[package]]
 name = "chariot_cli"
-version = "3.0.3"
+version = "3.1.0"
 dependencies = [
  "anyhow",
  "chariot_config",
@@ -198,7 +198,7 @@ dependencies = [
 
 [[package]]
 name = "chariot_config"
-version = "3.0.3"
+version = "3.1.0"
 dependencies = [
  "chariot_core",
  "chariot_util",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "chariot_core"
-version = "3.0.3"
+version = "3.1.0"
 dependencies = [
  "chariot_rootfs",
  "chariot_runtime",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "chariot_rootfs"
-version = "3.0.3"
+version = "3.1.0"
 dependencies = [
  "chariot_runtime",
  "chariot_util",
@@ -244,14 +244,14 @@ dependencies = [
 
 [[package]]
 name = "chariot_runtime"
-version = "3.0.3"
+version = "3.1.0"
 dependencies = [
  "nix",
 ]
 
 [[package]]
 name = "chariot_util"
-version = "3.0.3"
+version = "3.1.0"
 dependencies = [
  "nix",
  "thiserror",
