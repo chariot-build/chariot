@@ -98,8 +98,8 @@ impl BuildGraphBuilder {
         self.visit_package(pkg)
     }
 
-    pub fn add_root_source(&mut self, source: &Arc<Source>) -> TaskId {
-        self.visit_source(source)
+    pub fn add_root_build_env(&mut self, pkg: &Package) {
+        self.visit_build_env(pkg);
     }
 
     pub fn finish(self) -> BuildGraph {
@@ -127,21 +127,8 @@ impl BuildGraphBuilder {
         });
         self.graph.package_ids.insert(ptr, id);
 
-        if let Some(source) = &pkg.source {
-            let source_id = self.visit_source(source);
-            self.graph.nodes[id.0].dependencies.push(source_id);
-        }
-
-        for dependency in &pkg.dependencies.sources {
-            let source_id = self.visit_source(dependency);
-            self.graph.nodes[id.0].dependencies.push(source_id);
-        }
-
-        for dependency in iter::chain(&pkg.dependencies.packages, &pkg.dependencies.tools) {
-            let dependency_id = self.visit_package(dependency);
-            let closure = self.graph.runtime_dependency_closure(dependency_id);
-            self.graph.nodes[id.0].dependencies.extend(closure);
-        }
+        let dependencies = self.visit_build_env(pkg);
+        self.graph.nodes[id.0].dependencies.extend(dependencies);
 
         for runtime_dependency in &pkg.runtime_dependencies {
             let dependency_id = self.visit_package(runtime_dependency);
@@ -152,6 +139,25 @@ impl BuildGraphBuilder {
         }
 
         id
+    }
+
+    fn visit_build_env(&mut self, pkg: &Package) -> Vec<TaskId> {
+        let mut dependencies = Vec::new();
+
+        if let Some(source) = &pkg.source {
+            dependencies.push(self.visit_source(source));
+        }
+
+        for dependency in &pkg.dependencies.sources {
+            dependencies.push(self.visit_source(dependency));
+        }
+
+        for dependency in iter::chain(&pkg.dependencies.packages, &pkg.dependencies.tools) {
+            let dependency_id = self.visit_package(dependency);
+            dependencies.extend(self.graph.runtime_dependency_closure(dependency_id));
+        }
+
+        dependencies
     }
 
     fn visit_source(&mut self, source: &Arc<Source>) -> TaskId {

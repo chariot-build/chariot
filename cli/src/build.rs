@@ -9,7 +9,6 @@ use chariot_core::{
     config::{
         Config,
         package::{Package, PackagePlatform},
-        source::Source,
     },
     executor::{BuildManager, FailureMode},
     graph::BuildGraphBuilder,
@@ -43,15 +42,15 @@ pub fn run_build<'a>(
     ctx: &'a CoreContext,
     reporter: Arc<Reporter>,
     root_packages: &[&Arc<Package>],
-    root_sources: &[&Arc<Source>],
+    root_build_envs: &[&Arc<Package>],
     failure_mode: FailureMode,
 ) -> Result<BuildManager<'a>> {
     let mut builder = BuildGraphBuilder::new();
     for &pkg in root_packages {
         builder.add_root_package(pkg);
     }
-    for &source in root_sources {
-        builder.add_root_source(source);
+    for &pkg in root_build_envs {
+        builder.add_root_build_env(pkg);
     }
     let graph = builder.finish();
 

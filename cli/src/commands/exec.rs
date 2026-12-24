@@ -1,23 +1,18 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
     io::{stderr, stdout},
     path::PathBuf,
-    sync::Arc,
 };
 
 use anyhow::{Context, Result};
 use chariot_core::{
     bash_command,
     buildcache::BuildDirectory,
-    config::{
-        package::{Package, PackagePlatform},
-        source::Source,
-    },
-    execenv::ExecEnv,
-    package::PACKAGE_BUILD_DIR,
+    config::package::PackagePlatform,
+    execenv::{EXECENV_BUILD_DIRECTORY_PATH, ExecEnv, ExecEnvSpec, build_dir_mount},
     workdir::WorkDirectory,
 };
-use chariot_rootfs::{CachedPkgSet, PkgSet, StderrTarget};
+use chariot_rootfs::StderrTarget;
 use chariot_runtime::{Mount, MountKind, OverlayUpperDirectory};
 use chariot_util::fs::make_path;
 
@@ -36,13 +31,13 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
     let mode = exec_options.execution_opts.failure_mode();
     let (ctx, config, _local_sources_workdir) = prepare_build(&cache, exec_options.common_build_opts, local_config, &reporter)?;
 
-    let mut packages = exec_options
+    let packages = exec_options
         .pkg
         .iter()
         .map(|name| find_package(&config, PackagePlatform::Target, name))
         .collect::<Result<Vec<_>>>()?;
 
-    let mut tools = exec_options
+    let tools = exec_options
         .tool
         .iter()
         .map(|name| find_package(&config, PackagePlatform::Host, name))
@@ -54,39 +49,13 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
         .map(|name| find_package(&config, PackagePlatform::Target, name).with_context(|| format!("Failed to resolve build_env package `{}`", name)))
         .transpose()?;
 
-    let native_pkgs: BTreeSet<String> = exec_options
-        .native_pkg
-        .iter()
-        .cloned()
-        .chain(build_env_pkg.iter().flat_map(|pkg| pkg.dependencies.native.iter().cloned()))
-        .collect();
-
-    let pkgset = reporter.activity(
-        Activity {
-            label: String::from("exec environment package set"),
-            log: None,
-        },
-        |id| CachedPkgSet::get(&ctx.rootfs, PkgSet::new(None, &native_pkgs).as_deref(), &|hash| reporter.pkgset(id, hash)),
-    )?;
-
-    if let Some(pkg) = build_env_pkg {
-        for dep in &pkg.dependencies.packages {
-            packages.push(dep);
-        }
-        for dep in &pkg.dependencies.tools {
-            tools.push(dep);
-        }
-    }
-
-    let source_deps: Vec<&Arc<Source>> = build_env_pkg
-        .map(|pkg| pkg.dependencies.sources.iter().chain(pkg.source.as_ref()).collect())
-        .unwrap_or_default();
+    let native_pkgs: BTreeSet<String> = exec_options.native_pkg.iter().cloned().collect();
 
     let manager = match run_build(
         &ctx,
         reporter.clone(),
         &packages.iter().chain(tools.iter()).copied().collect::<Vec<_>>(),
-        &source_deps,
+        build_env_pkg.as_slice(),
         mode,
     ) {
         Ok(manager) => manager,
@@ -96,10 +65,17 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
         }
     };
 
-    let target_packages: Vec<(&Package, Vec<PathBuf>)> = packages.iter().map(|&pkg| (pkg.as_ref(), manager.package_install_paths(pkg))).collect();
-    let host_tools: Vec<(&Package, Vec<PathBuf>)> = tools.iter().map(|&pkg| (pkg.as_ref(), manager.package_install_paths(pkg))).collect();
-    let sources: Vec<(&Source, Vec<PathBuf>)> = source_deps.iter().map(|source| (source.as_ref(), manager.source_paths(source))).collect();
-    let source = build_env_pkg.and_then(|pkg| pkg.source.as_ref().map(|source| (source.as_ref(), manager.source_paths(source))));
+    let mut spec = match build_env_pkg {
+        Some(pkg) => ExecEnvSpec::package(pkg, manager.package_inputs(pkg)),
+        None => ExecEnvSpec::default(),
+    };
+    spec.native_packages.push(&native_pkgs);
+    spec.inputs
+        .target_packages
+        .extend(packages.iter().map(|&pkg| (pkg.as_ref(), manager.package_install_paths(pkg))));
+    spec.inputs
+        .host_tools
+        .extend(tools.iter().map(|&pkg| (pkg.as_ref(), manager.package_install_paths(pkg))));
 
     let mountpoint_overlay_workdir = WorkDirectory::create(&ctx.workdir_parent)?;
     let mountpoint_overlay_overlay_path = mountpoint_overlay_workdir.path().join("mountpoint_overlay");
@@ -117,18 +93,9 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
             log: None,
         },
         |id| {
-            ExecEnv::assemble(
-                &ctx,
-                |key| reporter.depset(id, key),
-                None,
-                pkgset,
-                source,
-                &sources,
-                &target_packages,
-                &host_tools,
-                false,
-                Some(mountpoint_overlay),
-            )
+            ExecEnv::assemble(&ctx, &spec, None, Some(mountpoint_overlay), &|hash| reporter.pkgset(id, hash), |key| {
+                reporter.depset(id, key)
+            })
         },
     )?;
 
@@ -163,35 +130,21 @@ pub fn run(exec_options: ExecOptions, local_config: &CliConfig) -> Result<()> {
     }
 
     if let Some(pkg) = build_env_pkg
-        && !mounts.iter().any(|mount| mount.dest == *PACKAGE_BUILD_DIR)
+        && !mounts.iter().any(|mount| mount.dest == *EXECENV_BUILD_DIRECTORY_PATH)
     {
         let build_dir = BuildDirectory::get_ro(&ctx.build_cache, pkg.platform, pkg.get_arch(), &pkg.name)
             .with_context(|| format!("Failed to get build directory for build_env package `{}`", pkg.name))?;
 
-        mounts.push(Mount {
-            dest: PathBuf::from(PACKAGE_BUILD_DIR),
-            kind: MountKind::Bind {
-                from: build_dir.path(),
-                read_only: true,
-                is_file: false,
-            },
-        });
+        mounts.push(build_dir_mount(&build_dir));
 
         _build_directories.push(build_dir);
     }
 
-    let environment: HashMap<&str, &str> = build_env_pkg
-        .into_iter()
-        .flat_map(|pkg| {
-            pkg.global_env
-                .global_environment_variables
-                .iter()
-                .chain(&pkg.environment_variables)
-                .map(|(k, v)| (k.as_str(), v.as_str()))
-                .chain([("BUILD_DIR", PACKAGE_BUILD_DIR), ("PREFIX", pkg.get_prefix()), ("ARCH", pkg.get_arch())])
-        })
-        .chain(exec_options.env_var.iter().map(|(var, value)| (var.as_str(), value.as_str())))
-        .collect();
+    let environment = exec_options
+        .env_var
+        .iter()
+        .map(|(var, value)| (var.as_str(), value.as_str()))
+        .collect::<Vec<_>>();
 
     drop(render_handle);
 

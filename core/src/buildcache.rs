@@ -59,7 +59,7 @@ impl BuildCache {
 
 pub struct BuildDirectory {
     _dir_lock: DirLock<LockShared>,
-    _exclusive_lock: Option<DirLock<LockExclusive>>,
+    exclusive_lock: Option<DirLock<LockExclusive>>,
     build_cache: Arc<BuildCache>,
     platform: PackagePlatform,
     arch: String,
@@ -82,7 +82,7 @@ impl BuildDirectory {
 
         Ok(Self {
             _dir_lock: shared_lock,
-            _exclusive_lock: exclusive_lock,
+            exclusive_lock,
             build_cache: build_cache.clone(),
             platform,
             arch: arch.to_string(),
@@ -100,5 +100,9 @@ impl BuildDirectory {
 
     pub fn path(&self) -> PathBuf {
         self.build_cache.dir_path(self.platform, &self.arch, &self.name).join(CONTENT_SUBDIR)
+    }
+
+    pub fn is_writable(&self) -> bool {
+        self.exclusive_lock.is_some()
     }
 }

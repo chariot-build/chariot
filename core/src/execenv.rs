@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     hash::{Hash, Hasher},
     io::Write,
     iter,
@@ -7,7 +7,7 @@ use std::{
     sync::Arc,
 };
 
-use chariot_rootfs::{CachedPkgSet, RootFSExecError};
+use chariot_rootfs::{CachedPkgSet, GetPkgSetError, PkgSet, RootFSExecError};
 use chariot_runtime::{Mount, MountKind, Overlay, OverlayUpperDirectory, StderrTarget};
 use chariot_util::{fs::FileSystemError, hash::hash_directory};
 use thiserror::Error;
@@ -15,14 +15,17 @@ use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
     CoreContext, HOST_ARCH,
+    buildcache::BuildDirectory,
     config::{
+        Dependencies, GlobalEnvironment,
         package::{Package, PackagePlatform},
-        source::Source,
+        source::{Source, SourcePrepare},
     },
     depset::{DepSet, DepSetError, DepSetRoot, DepSetSpec},
     xbps::{InstallablePackage, XBPSPackageInstallError, install_packages},
 };
 
+pub const EXECENV_BUILD_DIRECTORY_PATH: &str = "/chariot/build";
 pub const EXECENV_SOURCE_DIRECTORY_PATH: &str = "/chariot/source";
 pub const EXECENV_SOURCES_DIRECTORY_PATH: &str = "/chariot/sources";
 pub const EXECENV_SYSROOT_DIRECTORY_PATH: &str = "/chariot/sysroot";
@@ -33,6 +36,9 @@ pub const EXECENV_SOURCE_DATE_EPOCH: i64 = 315532800;
 pub enum CreateExecEnvError {
     #[error(transparent)]
     FileSystem(#[from] FileSystemError),
+
+    #[error(transparent)]
+    GetPkgSet(#[from] GetPkgSetError),
 
     #[error("Failed to install {} packages `{}`", platform.to_string(), names.join(", "))]
     PackageInstall {
@@ -118,51 +124,118 @@ fn get_depset(
     })
 }
 
+pub fn build_dir_mount(build_dir: &BuildDirectory) -> Mount {
+    Mount {
+        dest: PathBuf::from(EXECENV_BUILD_DIRECTORY_PATH),
+        kind: MountKind::Bind {
+            from: build_dir.path(),
+            read_only: !build_dir.is_writable(),
+            is_file: false,
+        },
+    }
+}
+
+#[derive(Default)]
+pub struct ExecEnvInputs<'a> {
+    pub source: Option<(&'a Source, Vec<PathBuf>)>,
+    pub sources: Vec<(&'a Source, Vec<PathBuf>)>,
+    pub target_packages: Vec<(&'a Package, Vec<PathBuf>)>,
+    pub host_tools: Vec<(&'a Package, Vec<PathBuf>)>,
+}
+
+#[derive(Default)]
+pub struct ExecEnvSpec<'a> {
+    pub native_packages: Vec<&'a BTreeSet<String>>,
+    pub inputs: ExecEnvInputs<'a>,
+    pub environment: HashMap<&'a str, &'a str>,
+}
+
+impl<'a> ExecEnvSpec<'a> {
+    pub fn package(package: &'a Package, inputs: ExecEnvInputs<'a>) -> Self {
+        let mut spec = Self::recipe(&package.global_env, &package.dependencies, &package.environment_variables, inputs);
+        spec.environment.extend([
+            ("BUILD_DIR", EXECENV_BUILD_DIRECTORY_PATH),
+            ("PREFIX", package.get_prefix()),
+            ("ARCH", package.get_arch()),
+        ]);
+        spec
+    }
+
+    pub fn prepare(prepare: &'a SourcePrepare, inputs: ExecEnvInputs<'a>) -> Self {
+        Self::recipe(&prepare.global_env, &prepare.dependencies, &prepare.environment_variables, inputs)
+    }
+
+    fn recipe(
+        global_env: &'a GlobalEnvironment,
+        dependencies: &'a Dependencies,
+        environment_variables: &'a BTreeMap<String, String>,
+        inputs: ExecEnvInputs<'a>,
+    ) -> Self {
+        Self {
+            native_packages: vec![&global_env.global_native_packages, &dependencies.native],
+            inputs,
+            environment: global_env
+                .global_environment_variables
+                .iter()
+                .chain(environment_variables)
+                .map(|(k, v)| (k.as_str(), v.as_str()))
+                .collect(),
+        }
+    }
+}
+
 pub struct ExecEnv<'a> {
-    pub ctx: &'a CoreContext,
-    pub pkgset: Option<Arc<CachedPkgSet>>,
-    pub source: Option<Vec<PathBuf>>,
-    pub sources: HashMap<String, Vec<PathBuf>>,
-    pub sysroot: Option<DepSet>,
-    pub tool_overlay: Option<DepSet>,
-    pub root_readonly: bool,
-    pub root_rw_overlay: Option<OverlayUpperDirectory>,
+    ctx: &'a CoreContext,
+    pkgset: Option<Arc<CachedPkgSet>>,
+    source: Option<Vec<PathBuf>>,
+    sources: HashMap<String, Vec<PathBuf>>,
+    sysroot: Option<DepSet>,
+    tool_overlay: Option<DepSet>,
+    environment: HashMap<&'a str, &'a str>,
+    root_rw_overlay: Option<OverlayUpperDirectory>,
 }
 
 impl<'a> ExecEnv<'a> {
     pub fn assemble(
         ctx: &'a CoreContext,
-        mut install_logger: impl FnMut(u128) -> Box<dyn Write>,
+        spec: &ExecEnvSpec<'a>,
         depset_root: Option<DepSetRoot>,
-        pkgset: Option<Arc<CachedPkgSet>>,
-        source: Option<(&Source, Vec<PathBuf>)>,
-        sources: &[(&Source, Vec<PathBuf>)],
-        target_packages: &[(&Package, Vec<PathBuf>)],
-        host_tools: &[(&Package, Vec<PathBuf>)],
-        root_readonly: bool,
         root_rw_overlay: Option<OverlayUpperDirectory>,
+        pkgset_logger: &dyn Fn(u128) -> Box<dyn Write>,
+        mut install_logger: impl FnMut(u128) -> Box<dyn Write>,
     ) -> Result<ExecEnv<'a>, CreateExecEnvError> {
-        let sysroot = match target_packages.first() {
+        let inputs = &spec.inputs;
+
+        let pkgset = CachedPkgSet::get(
+            &ctx.rootfs,
+            spec.native_packages
+                .iter()
+                .fold(None, |base, packages| PkgSet::new(base, *packages))
+                .as_deref(),
+            pkgset_logger,
+        )?;
+
+        let sysroot = match inputs.target_packages.first() {
             None => None,
             Some((first, _)) => Some(get_depset(
                 ctx,
                 PackagePlatform::Target,
                 first.get_arch(),
                 None,
-                target_packages,
+                &inputs.target_packages,
                 depset_root,
                 &mut install_logger,
             )?),
         };
 
-        let tool_overlay = match host_tools.is_empty() {
+        let tool_overlay = match inputs.host_tools.is_empty() {
             true => None,
             false => Some(get_depset(
                 ctx,
                 PackagePlatform::Host,
                 HOST_ARCH,
                 pkgset.as_deref(),
-                host_tools,
+                &inputs.host_tools,
                 depset_root,
                 &mut install_logger,
             )?),
@@ -171,13 +244,21 @@ impl<'a> ExecEnv<'a> {
         Ok(Self {
             ctx,
             pkgset,
-            source: source.map(|(_, paths)| paths.clone()),
-            sources: sources.iter().map(|(source, paths)| (source.name.clone(), paths.clone())).collect(),
+            source: inputs.source.as_ref().map(|(_, paths)| paths.clone()),
+            sources: inputs
+                .sources
+                .iter()
+                .map(|(source, paths)| (source.name.clone(), paths.clone()))
+                .collect(),
             sysroot,
             tool_overlay,
-            root_readonly,
+            environment: spec.environment.clone(),
             root_rw_overlay,
         })
+    }
+
+    pub fn sysroot(&self) -> Option<&DepSet> {
+        self.sysroot.as_ref()
     }
 
     pub fn compute_deps_hash(&self) -> Result<u128, FileSystemError> {
@@ -219,7 +300,7 @@ impl<'a> ExecEnv<'a> {
         &self,
         cwd: impl AsRef<Path>,
         mounts: Vec<&Mount>,
-        environment: &HashMap<impl AsRef<str>, impl AsRef<str>>,
+        environment: &[(&str, &str)],
         isolate_network: bool,
         stdin: bool,
         stdout: Option<&mut dyn Write>,
@@ -309,7 +390,7 @@ impl<'a> ExecEnv<'a> {
         let source_date_epoch_string = EXECENV_SOURCE_DATE_EPOCH.to_string();
         let makeflags_string = format!("--jobserver-auth=fifo:{} -j{}", EXECENV_JOBSERVER_PATH, self.ctx.jobserver.total());
 
-        let mut base_env = HashMap::from([
+        let mut final_env = HashMap::from([
             ("SOURCES_DIR", EXECENV_SOURCES_DIRECTORY_PATH),
             ("SYSROOT_DIR", EXECENV_SYSROOT_DIRECTORY_PATH),
             ("PARALLELISM", &parallelism_string),
@@ -318,23 +399,23 @@ impl<'a> ExecEnv<'a> {
         ]);
 
         if self.source.is_some() {
-            base_env.insert("SOURCE_DIR", EXECENV_SOURCE_DIRECTORY_PATH);
+            final_env.insert("SOURCE_DIR", EXECENV_SOURCE_DIRECTORY_PATH);
         }
+
+        final_env.extend(self.environment.iter().map(|(k, v)| (*k, *v)));
+        final_env.extend(environment.iter().map(|(k, v)| (*k, *v)));
 
         self.ctx.rootfs.exec(
             cwd,
             &final_mounts,
-            &base_env
-                .into_iter()
-                .chain(environment.iter().map(|(k, v)| (k.as_ref(), v.as_ref())))
-                .collect(),
+            &final_env,
             isolate_network,
             stdin,
             stdout,
             stderr,
             args,
             self.pkgset.as_deref(),
-            self.root_readonly,
+            self.root_rw_overlay.is_none(),
             self.root_rw_overlay.clone(),
             match &self.tool_overlay {
                 None => Vec::new(),
