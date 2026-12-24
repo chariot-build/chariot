@@ -1,6 +1,5 @@
 use std::{hash::Hash, path::PathBuf};
 
-use chariot_rootfs::{CachedPkgSet, PkgSet};
 use chariot_runtime::{Mount, MountKind, StderrTarget};
 use chariot_util::{
     fs::{clamp_mtimes, force_rm_contents},
@@ -11,9 +10,9 @@ use xxhash_rust::xxh3::Xxh3;
 use crate::{
     CoreContext, bash_command,
     buildcache::BuildDirectory,
-    config::{package::Package, source::Source},
+    config::package::Package,
     depset::DepSetRoot,
-    execenv::{EXECENV_SOURCE_DATE_EPOCH, ExecEnv},
+    execenv::{EXECENV_BUILD_DIRECTORY_PATH, EXECENV_SOURCE_DATE_EPOCH, ExecEnv, ExecEnvInputs, ExecEnvSpec, build_dir_mount},
     executor::{ExecuteError, Outcome, TaskOutput},
     graph::TaskId,
     store::StoreEntry,
@@ -22,18 +21,7 @@ use crate::{
     xbps::package_create,
 };
 
-pub const PACKAGE_BUILD_DIR: &str = "/chariot/build";
-
-pub(crate) fn build(
-    ctx: &CoreContext,
-    tracer: &dyn Tracer,
-    id: TaskId,
-    package: &Package,
-    source: Option<(&Source, Vec<PathBuf>)>,
-    sources: &[(&Source, Vec<PathBuf>)],
-    target_packages: &[(&Package, Vec<PathBuf>)],
-    host_tools: &[(&Package, Vec<PathBuf>)],
-) -> Result<Outcome, ExecuteError> {
+pub(crate) fn build(ctx: &CoreContext, tracer: &dyn Tracer, id: TaskId, package: &Package, inputs: ExecEnvInputs) -> Result<Outcome, ExecuteError> {
     let pkg_hash = package.get_package_hash();
 
     if let Some(effective_hash) = ctx.ledger.lookup("pkg", pkg_hash)?
@@ -53,30 +41,16 @@ pub(crate) fn build(
             break 'install store_entry;
         }
 
-        let pkgset = CachedPkgSet::get(
-            &ctx.rootfs,
-            PkgSet::new(
-                PkgSet::new(None, &package.global_env.global_native_packages),
-                &package.dependencies.native,
-            )
-            .as_deref(),
-            &|hash| tracer.pkgset(id, hash),
-        )?;
-
         let exec_env = ExecEnv::assemble(
             ctx,
-            |key| tracer.depset(id, key),
+            &ExecEnvSpec::package(package, inputs),
             Some(DepSetRoot {
                 category: "install",
                 hash: pkg_content_hash,
             }),
-            pkgset,
-            source,
-            sources,
-            target_packages,
-            host_tools,
-            true,
             None,
+            &|hash| tracer.pkgset(id, hash),
+            |key| tracer.depset(id, key),
         )?;
 
         let effective_hash = {
@@ -100,34 +74,14 @@ pub(crate) fn build(
             force_rm_contents(build_cachedir.path(), None)?;
         };
 
-        let build_mount = Mount {
-            dest: PathBuf::from(PACKAGE_BUILD_DIR),
-            kind: MountKind::Bind {
-                from: build_cachedir.path(),
-                read_only: false,
-                is_file: false,
-            },
-        };
-
-        let base_env = package
-            .global_env
-            .global_environment_variables
-            .iter()
-            .chain(&package.environment_variables)
-            .map(|(k, v)| (k.as_str(), v.as_str()))
-            .chain([
-                ("BUILD_DIR", PACKAGE_BUILD_DIR),
-                ("PREFIX", package.get_prefix()),
-                ("ARCH", package.get_arch()),
-            ])
-            .collect();
+        let build_mount = build_dir_mount(&build_cachedir);
 
         if let Some(configure) = &package.configure {
             let mut logger = tracer.package_step(id, PackageStep::Configure);
             let exit_code = exec_env.exec(
-                PACKAGE_BUILD_DIR,
+                EXECENV_BUILD_DIRECTORY_PATH,
                 vec![&build_mount],
-                &base_env,
+                &[],
                 !configure.network,
                 false,
                 Some(&mut logger),
@@ -143,9 +97,9 @@ pub(crate) fn build(
         if let Some(build) = &package.build {
             let mut logger = tracer.package_step(id, PackageStep::Build);
             let exit_code = exec_env.exec(
-                PACKAGE_BUILD_DIR,
+                EXECENV_BUILD_DIRECTORY_PATH,
                 vec![&build_mount],
-                &base_env,
+                &[],
                 !build.network,
                 false,
                 Some(&mut logger),
@@ -162,7 +116,7 @@ pub(crate) fn build(
 
         let mut logger = tracer.package_step(id, PackageStep::Install);
         let exit_code = exec_env.exec(
-            PACKAGE_BUILD_DIR,
+            EXECENV_BUILD_DIRECTORY_PATH,
             vec![
                 &build_mount,
                 &Mount {
@@ -174,7 +128,7 @@ pub(crate) fn build(
                     },
                 },
             ],
-            &base_env.into_iter().chain([("INSTALL_DIR", "/chariot/install")]).collect(),
+            &[("INSTALL_DIR", "/chariot/install")],
             !package.install.network,
             false,
             Some(&mut logger),

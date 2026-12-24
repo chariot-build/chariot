@@ -10,15 +10,14 @@ use anyhow::{Context, Result, bail};
 use chariot_core::{
     bash_command,
     buildcache::BuildDirectory,
-    config::{
-        package::{Package, PackagePlatform},
-        source::{Source, SourceBase},
+    config::{package::PackagePlatform, source::SourceBase},
+    execenv::{
+        EXECENV_BUILD_DIRECTORY_PATH, EXECENV_SOURCE_DIRECTORY_PATH, EXECENV_SOURCES_DIRECTORY_PATH, EXECENV_SYSROOT_DIRECTORY_PATH, ExecEnv,
+        ExecEnvInputs, ExecEnvSpec, build_dir_mount,
     },
-    execenv::{EXECENV_SOURCE_DIRECTORY_PATH, EXECENV_SOURCES_DIRECTORY_PATH, EXECENV_SYSROOT_DIRECTORY_PATH, ExecEnv},
-    package::PACKAGE_BUILD_DIR,
     workdir::WorkDirectory,
 };
-use chariot_rootfs::{CachedPkgSet, PkgSet, StderrTarget};
+use chariot_rootfs::StderrTarget;
 use chariot_runtime::{Mount, MountKind, Overlay};
 
 use crate::{
@@ -39,83 +38,29 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
     let build_env_pkg = find_package(&config, PackagePlatform::Target, &lsp_options.package)
         .with_context(|| format!("Failed to resolve package `{}`", lsp_options.package))?;
 
-    let pkgset = reporter.activity(
+    let lsp_pkgs = BTreeSet::from(match lsp_options.lsp {
+        SupportedLsp::Clangd => match ctx.rootfs.lookup_package_of_binary("clangd") {
+            None => bail!("Manifest is missing a clangd binary to package mapping"),
+            Some(package) => [package.clone()],
+        },
+    });
+
+    let manager = run_build(&ctx, reporter.clone(), &[], &[build_env_pkg], mode)?;
+
+    let mut spec = ExecEnvSpec::package(build_env_pkg, manager.package_inputs(build_env_pkg));
+    spec.native_packages.push(&lsp_pkgs);
+
+    let exec_env = reporter.activity(
         Activity {
-            label: String::from("lsp environment package sets"),
+            label: String::from("lsp environment"),
             log: None,
         },
-        |id| -> Result<_> {
-            let lsp_pkgs = BTreeSet::from(match lsp_options.lsp {
-                SupportedLsp::Clangd => match ctx.rootfs.lookup_package_of_binary("clangd") {
-                    None => bail!("Manifest is missing a clangd binary to package mapping"),
-                    Some(package) => [package.clone()],
-                },
-            });
-
-            Ok(CachedPkgSet::get(
-                &ctx.rootfs,
-                PkgSet::new(PkgSet::new(None, &build_env_pkg.dependencies.native), &lsp_pkgs).as_deref(),
-                &|hash| reporter.pkgset(id, hash),
-            )?)
-        },
-    )?;
-
-    let manager = run_build(
-        &ctx,
-        reporter,
-        &iter::chain(&build_env_pkg.dependencies.packages, &build_env_pkg.dependencies.tools).collect::<Vec<_>>(),
-        &iter::chain(&build_env_pkg.dependencies.sources, &build_env_pkg.source).collect::<Vec<_>>(),
-        mode,
-    )?;
-
-    let target_packages: Vec<(&Package, Vec<PathBuf>)> = build_env_pkg
-        .dependencies
-        .packages
-        .iter()
-        .map(|pkg| (pkg.as_ref(), manager.package_install_paths(pkg)))
-        .collect();
-    let host_tools: Vec<(&Package, Vec<PathBuf>)> = build_env_pkg
-        .dependencies
-        .tools
-        .iter()
-        .map(|pkg| (pkg.as_ref(), manager.package_install_paths(pkg)))
-        .collect();
-    let sources: Vec<(&Source, Vec<PathBuf>)> = build_env_pkg
-        .dependencies
-        .sources
-        .iter()
-        .map(|source| (source.as_ref(), manager.source_paths(source)))
-        .collect();
-    let source = build_env_pkg
-        .source
-        .as_ref()
-        .map(|source| (source.as_ref(), manager.source_paths(source)));
-
-    eprintln!("Assembling execution environment");
-    let exec_env = ExecEnv::assemble(
-        &ctx,
-        |_| Box::new(stderr()),
-        None,
-        pkgset,
-        source.clone(),
-        &sources,
-        &target_packages,
-        &host_tools,
-        true,
-        None,
+        |id| ExecEnv::assemble(&ctx, &spec, None, None, &|hash| reporter.pkgset(id, hash), |key| reporter.depset(id, key)),
     )?;
 
     let build_dir = BuildDirectory::get_ro(&ctx.build_cache, build_env_pkg.platform, build_env_pkg.get_arch(), &build_env_pkg.name)
         .context("Failed to get build env")?;
-
-    let build_dir_mount = Mount {
-        dest: PathBuf::from(PACKAGE_BUILD_DIR),
-        kind: MountKind::Bind {
-            from: build_dir.path(),
-            read_only: true,
-            is_file: false,
-        },
-    };
+    let build_mount = build_dir_mount(&build_dir);
 
     let home_workdir = WorkDirectory::create(&ctx.workdir_parent)?;
 
@@ -128,25 +73,15 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
         },
     };
 
-    let base_env = build_env_pkg
-        .global_env
-        .global_environment_variables
-        .iter()
-        .chain(&build_env_pkg.environment_variables)
-        .map(|(k, v)| (k.as_str(), v.as_str()))
-        .chain([
-            ("BUILD_DIR", PACKAGE_BUILD_DIR),
-            ("PREFIX", build_env_pkg.get_prefix()),
-            ("ARCH", build_env_pkg.get_arch()),
-            ("HOME", "/chariot/home"),
-            ("XDG_CACHE_HOME", "/chariot/home/cache"),
-        ])
-        .collect();
+    let ExecEnvSpec {
+        inputs: ExecEnvInputs { source, sources, .. },
+        ..
+    } = spec;
 
     let mut merged_source_workdirs = Vec::new();
     let mut mappings = exec_env
-        .sysroot
-        .iter()
+        .sysroot()
+        .into_iter()
         .map(|sysroot| (sysroot.path(), PathBuf::from(EXECENV_SYSROOT_DIRECTORY_PATH)))
         .collect::<Vec<_>>();
     let mut source_map_mounts = Vec::new();
@@ -252,9 +187,9 @@ pub fn run(lsp_options: LspOptions, local_config: &CliConfig) -> Result<()> {
     let mut stderr_handle = stderr();
     let mut stdout_handle = stdout();
     exec_env.exec(
-        PACKAGE_BUILD_DIR,
-        source_map_mounts.iter().chain([&build_dir_mount, &home_mount]).collect(),
-        &base_env,
+        EXECENV_BUILD_DIRECTORY_PATH,
+        source_map_mounts.iter().chain([&build_mount, &home_mount]).collect(),
+        &[("HOME", "/chariot/home"), ("XDG_CACHE_HOME", "/chariot/home/cache")],
         false,
         true,
         Some(&mut stdout_handle),

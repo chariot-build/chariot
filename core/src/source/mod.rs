@@ -1,6 +1,5 @@
 use std::{collections::HashMap, hash::Hash, path::PathBuf};
 
-use chariot_rootfs::{CachedPkgSet, PkgSet};
 use chariot_runtime::{
     Mount,
     MountKind::{self, OverlayFS},
@@ -11,12 +10,9 @@ use xxhash_rust::xxh3::Xxh3;
 
 use crate::{
     CoreContext, bash_command,
-    config::{
-        package::Package,
-        source::{Source, SourceBase},
-    },
+    config::source::{Source, SourceBase},
     depset::DepSetRoot,
-    execenv::ExecEnv,
+    execenv::{ExecEnv, ExecEnvInputs, ExecEnvSpec},
     executor::{ExecuteError, Outcome, TaskOutput},
     graph::TaskId,
     source::{archive::fetch_archive, git::fetch_git_repository},
@@ -28,15 +24,7 @@ use crate::{
 pub(crate) mod archive;
 pub(crate) mod git;
 
-pub(crate) fn fetch(
-    ctx: &CoreContext,
-    tracer: &dyn Tracer,
-    id: TaskId,
-    source: &Source,
-    sources: &[(&Source, Vec<PathBuf>)],
-    target_packages: &[(&Package, Vec<PathBuf>)],
-    host_tools: &[(&Package, Vec<PathBuf>)],
-) -> Result<Outcome, ExecuteError> {
+pub(crate) fn fetch(ctx: &CoreContext, tracer: &dyn Tracer, id: TaskId, source: &Source, inputs: ExecEnvInputs) -> Result<Outcome, ExecuteError> {
     tracer.task_status(id, TaskStatus::Started);
 
     let mut built = false;
@@ -146,30 +134,16 @@ pub(crate) fn fetch(
         });
     }
 
-    let pkgset = CachedPkgSet::get(
-        &ctx.rootfs,
-        PkgSet::new(
-            PkgSet::new(None, &prepare.global_env.global_native_packages),
-            &prepare.dependencies.native,
-        )
-        .as_deref(),
-        &|hash| tracer.pkgset(id, hash),
-    )?;
-
     let exec_env = ExecEnv::assemble(
         ctx,
-        |key| tracer.depset(id, key),
+        &ExecEnvSpec::prepare(prepare, inputs),
         Some(DepSetRoot {
             category: "source.prepare",
             hash: prepare_hash,
         }),
-        pkgset,
         None,
-        sources,
-        target_packages,
-        host_tools,
-        true,
-        None,
+        &|hash| tracer.pkgset(id, hash),
+        |key| tracer.depset(id, key),
     )?;
 
     let effective_hash = {
@@ -198,14 +172,7 @@ pub(crate) fn fetch(
                         }),
                     }),
                 }],
-                &prepare
-                    .global_env
-                    .global_environment_variables
-                    .iter()
-                    .chain(&prepare.environment_variables)
-                    .map(|(k, v)| (k.as_str(), v.as_str()))
-                    .chain([("SOURCE_DIR", "/chariot/source")])
-                    .collect(),
+                &[("SOURCE_DIR", "/chariot/source")],
                 !prepare.script.network,
                 false,
                 Some(&mut logger),

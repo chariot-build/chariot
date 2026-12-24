@@ -5,7 +5,7 @@ use std::{
     thread,
 };
 
-use chariot_rootfs::{GetPkgSetError, RootFSExecError};
+use chariot_rootfs::RootFSExecError;
 use chariot_runtime::RuntimeError;
 use chariot_util::fs::FileSystemError;
 use thiserror::Error;
@@ -13,7 +13,7 @@ use thiserror::Error;
 use crate::{
     CoreContext,
     config::{Dependencies, package::Package, source::Source},
-    execenv::CreateExecEnvError,
+    execenv::{CreateExecEnvError, ExecEnvInputs},
     graph::{BuildGraph, TaskId, TaskKind},
     package,
     source::{self, archive::ArchiveFetchError, git::GitFetchError},
@@ -38,9 +38,6 @@ pub enum ExecuteError {
 
     #[error(transparent)]
     Runtime(#[from] RuntimeError),
-
-    #[error(transparent)]
-    GetPkgSet(#[from] GetPkgSetError),
 
     #[error(transparent)]
     PackageCreate(#[from] XBPSPackageCreateError),
@@ -333,55 +330,44 @@ impl<'a> BuildManager<'a> {
         results[&id].paths()
     }
 
-    fn dependency_paths<'deps>(
-        &self,
-        dependencies: &'deps Dependencies,
-    ) -> (
-        Vec<(&'deps Source, Vec<PathBuf>)>,
-        Vec<(&'deps Package, Vec<PathBuf>)>,
-        Vec<(&'deps Package, Vec<PathBuf>)>,
-    ) {
-        let sources = dependencies
-            .sources
-            .iter()
-            .map(|source| (source.as_ref(), self.source_paths(source)))
-            .collect::<Vec<_>>();
-        let target_packages = dependencies
-            .packages
-            .iter()
-            .map(|pkg| (pkg.as_ref(), self.package_install_paths(pkg)))
-            .collect::<Vec<_>>();
-        let host_tools = dependencies
-            .tools
-            .iter()
-            .map(|pkg| (pkg.as_ref(), self.package_install_paths(pkg)))
-            .collect::<Vec<_>>();
+    pub fn package_inputs<'pkg>(&self, package: &'pkg Package) -> ExecEnvInputs<'pkg> {
+        ExecEnvInputs {
+            source: package.source.as_ref().map(|source| (source.as_ref(), self.source_paths(source))),
+            ..self.dependency_inputs(&package.dependencies)
+        }
+    }
 
-        (sources, target_packages, host_tools)
+    fn dependency_inputs<'deps>(&self, dependencies: &'deps Dependencies) -> ExecEnvInputs<'deps> {
+        ExecEnvInputs {
+            source: None,
+            sources: dependencies
+                .sources
+                .iter()
+                .map(|source| (source.as_ref(), self.source_paths(source)))
+                .collect(),
+            target_packages: dependencies
+                .packages
+                .iter()
+                .map(|pkg| (pkg.as_ref(), self.package_install_paths(pkg)))
+                .collect(),
+            host_tools: dependencies
+                .tools
+                .iter()
+                .map(|pkg| (pkg.as_ref(), self.package_install_paths(pkg)))
+                .collect(),
+        }
     }
 
     fn execute_package(&self, id: TaskId, package: &Arc<Package>) -> Result<Outcome, ExecuteError> {
-        let source = package.source.as_ref().map(|source| (source.as_ref(), self.source_paths(source)));
-        let (sources, target_packages, host_tools) = self.dependency_paths(&package.dependencies);
-
-        package::build(
-            self.ctx,
-            self.tracer.as_ref(),
-            id,
-            package,
-            source,
-            &sources,
-            &target_packages,
-            &host_tools,
-        )
+        package::build(self.ctx, self.tracer.as_ref(), id, package, self.package_inputs(package))
     }
 
     fn execute_source(&self, id: TaskId, source: &Arc<Source>) -> Result<Outcome, ExecuteError> {
-        let (sources, target_packages, host_tools) = match &source.prepare {
-            Some(prepare) => self.dependency_paths(&prepare.dependencies),
-            None => (Vec::new(), Vec::new(), Vec::new()),
+        let inputs = match &source.prepare {
+            Some(prepare) => self.dependency_inputs(&prepare.dependencies),
+            None => ExecEnvInputs::default(),
         };
 
-        source::fetch(self.ctx, self.tracer.as_ref(), id, source, &sources, &target_packages, &host_tools)
+        source::fetch(self.ctx, self.tracer.as_ref(), id, source, inputs)
     }
 }
