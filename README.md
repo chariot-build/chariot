@@ -34,6 +34,8 @@ hash = "7a9147a2fce8ac2bae29fcde0b822ce613ffc73b66acf080c70301f386afee81"
 
 This file defines a few global options but the only required one is to define the rootfs as in the above example. It defines the name/version of it and the hash so it can be verified properly.
 
+The optional `rootfs.url` sets where the manifest is loaded from. It may be an HTTP(S) URL template containing `@ARCH@` and `@VERSION@` placeholders, or a path to a local manifest file (relative to the current working directory, or absolute). Local paths may also contain the placeholders.
+
 #### `chariot.lua`
 ```lua
 local NASM_VERSION <const> = "3.02"
