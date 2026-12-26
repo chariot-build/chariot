@@ -22,6 +22,7 @@ pub enum ConfigError {
 pub struct RootFSConfig {
     pub version: String,
     pub hash: String,
+    /// HTTP(S) URL template or local manifest path; defaults to the Chariot CDN.
     pub url: Option<String>,
 }
 

@@ -145,7 +145,7 @@ pub struct RootFSOptions {
 #[derive(Subcommand)]
 pub enum RootFSCommand {
     Init {
-        #[arg(long, default_value = DEFAULT_MANIFESTS_URL)]
+        #[arg(long, default_value = DEFAULT_MANIFESTS_URL, help = "manifest URL template or local manifest path")]
         url: String,
         version: String,
         hash: String,
