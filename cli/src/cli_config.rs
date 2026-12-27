@@ -233,7 +233,9 @@ pub fn parse_cli_config(format: Option<LocalConfigFormat>, path: Option<impl AsR
     };
 
     for key in unknown_keys {
-        eprintln!("{}", warning_line(&format!("Unknown key `{key}` in local config `{}`", path.display())));
+        if format != LocalConfigFormat::Json || !key.starts_with('_') {
+            eprintln!("{}", warning_line(&format!("Unknown key `{key}` in local config `{}`", path.display())));
+        }
     }
 
     Ok(config)
