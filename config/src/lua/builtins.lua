@@ -42,6 +42,21 @@ function table.merge(table1, table2)
     return merged
 end
 
+--- Concatenate two lists into a new list, keeping order.
+--- @param list1 any[]
+--- @param list2 any[]
+--- @return any[]
+function table.concat_lists(list1, list2)
+    local result = {}
+    for _, v in ipairs(list1) do
+        result[#result + 1] = v
+    end
+    for _, v in ipairs(list2) do
+        result[#result + 1] = v
+    end
+    return result
+end
+
 --- Print table keys and values.
 --- @param table table
 function table.print(table)
