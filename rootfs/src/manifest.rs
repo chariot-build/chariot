@@ -1,7 +1,8 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::{self, Display, Formatter},
-    io::{self, Read},
+    fs,
+    io::{self},
     str::FromStr,
     time::Duration,
 };
@@ -71,6 +72,9 @@ pub enum ManifestFetchError {
     #[error(transparent)]
     Request(#[from] reqwest::Error),
 
+    #[error("Failed to get manifest at `{}`", path)]
+    FailedLocalManifest { path: String, source: io::Error },
+
     #[error("Manifest URL `{}` is invalid", url)]
     InvalidManifestURL { url: String, source: url::ParseError },
 
@@ -117,6 +121,8 @@ impl Display for ManifestFetchSpec {
 
 impl Manifest {
     pub fn fetch(spec: &ManifestFetchSpec) -> Result<Manifest, ManifestFetchError> {
+        let is_remote = spec.url.starts_with("http://") || spec.url.starts_with("https://");
+
         if !spec.url.contains(MANIFEST_URL_VERSION_PLACEHOLDER) {
             return Err(ManifestFetchError::InvalidManifestURLMissingVersion { url: spec.url.clone() });
         }
@@ -125,27 +131,21 @@ impl Manifest {
             return Err(ManifestFetchError::InvalidManifestURLMissingArch { url: spec.url.clone() });
         }
 
-        let url = Url::from_str(
-            &spec
-                .url
-                .replace(MANIFEST_URL_VERSION_PLACEHOLDER, &spec.version)
-                .replace(MANIFEST_URL_ARCH_PLACEHOLDER, std::env::consts::ARCH),
-        )
-        .map_err(|err| ManifestFetchError::InvalidManifestURL {
-            url: spec.url.clone(),
-            source: err,
-        })?;
+        let path = spec
+            .url
+            .replace(MANIFEST_URL_VERSION_PLACEHOLDER, &spec.version)
+            .replace(MANIFEST_URL_ARCH_PLACEHOLDER, std::env::consts::ARCH);
 
-        let client = Client::builder().connect_timeout(Duration::from_secs(10)).build()?;
-        let manifest_data = {
-            let mut str = String::new();
-            client
-                .get(url)
-                .send()?
-                .error_for_status()?
-                .read_to_string(&mut str)
-                .map_err(ManifestFetchError::MalformedData)?;
-            str
+        let manifest_data = if is_remote {
+            let url = Url::from_str(&path).map_err(|err| ManifestFetchError::InvalidManifestURL {
+                url: spec.url.clone(),
+                source: err,
+            })?;
+
+            let client = Client::builder().connect_timeout(Duration::from_secs(10)).build()?;
+            io::read_to_string(client.get(url).send()?.error_for_status()?).map_err(ManifestFetchError::MalformedData)?
+        } else {
+            fs::read_to_string(&path).map_err(|source| ManifestFetchError::FailedLocalManifest { path, source })?
         };
 
         let manifest_table = manifest_data.parse::<toml::Table>().map_err(ManifestFetchError::MalformedManifest)?;
