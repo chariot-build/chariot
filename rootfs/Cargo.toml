@@ -9,16 +9,16 @@ license.workspace = true
 chariot_runtime.workspace = true
 chariot_util.workspace = true
 hex = "0.4.3"
-reqwest = { version = "0.13.2", features = ["blocking"] }
+reqwest = { version = "0.13.5", features = ["blocking"] }
 serde = { workspace = true, features = ["derive"] }
-sha2 = "0.11.0"
-tar = "0.4.45"
+sha2 = "0.11.3"
+tar = "0.4.47"
 thiserror.workspace = true
 toml.workspace = true
-url = "2.5.8"
+url = "2.5.9"
 xxhash-rust.workspace = true
 xz2 = "0.1.7"
-zstd = "0.14.5"
+zstd = "0.14.6"
 serde_json.workspace = true
 
 [lints]

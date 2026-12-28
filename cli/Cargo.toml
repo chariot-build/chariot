@@ -15,19 +15,19 @@ chariot_config.workspace = true
 chariot_core.workspace = true
 chariot_rootfs.workspace = true
 chariot_runtime.workspace = true
-anyhow = "1.0.103"
+anyhow = "1.0.105"
 nix = { workspace = true, features = ["signal"] }
-clap = { version = "4.6.7", features = ["derive", "env"] }
-clap_complete = "4.6.11"
+clap = { version = "4.6.10", features = ["derive", "env"] }
+clap_complete = "4.6.12"
 toml.workspace = true
 serde = { workspace = true, features = ["derive"] }
-dialoguer = "0.12.0"
+dialoguer = "0.12.1"
 serde_json.workspace = true
-console = "0.16.6"
+console = "0.16.8"
 dirs = "7.0.0"
 rusqlite.workspace = true
 xxhash-rust.workspace = true
-jiff = { version = "0.2", default-features = false, features = ["std"] }
+jiff = { version = "1.1", default-features = false, features = ["std"] }
 serde_ignored = "0.1.14"
 
 [lints]

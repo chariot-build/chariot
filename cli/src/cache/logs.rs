@@ -43,7 +43,7 @@ impl LogRun {
         Some(
             civil::DateTime::strptime(TIMESTAMP_FORMAT, timestamp)
                 .ok()?
-                .to_zoned(TimeZone::UTC)
+                .to_zoned_datetime(TimeZone::UTC)
                 .ok()?
                 .timestamp(),
         )
