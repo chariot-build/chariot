@@ -7,6 +7,9 @@ on:
 
 permissions:
     contents: write
+    id-token: write
+    attestations: write
+    artifact-metadata: write
 
 jobs:
     checks:
@@ -41,6 +44,10 @@ jobs:
               uses: ./.github/actions/build-musl
               with:
                   save-cache: false
+
+            - uses: actions/attest@v4
+              with:
+                  subject-path: chariot-linux-x86_64
 
             - name: Release
               env:
