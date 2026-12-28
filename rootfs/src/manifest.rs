@@ -136,7 +136,7 @@ impl Manifest {
             .url
             .replace(MANIFEST_URL_VERSION_PLACEHOLDER, &spec.version)
             .replace(MANIFEST_URL_ARCH_PLACEHOLDER, std::env::consts::ARCH)
-            .replace(MANIFEST_URL_MANIFESTREVISION_PLACEHOLDER, &MANIFEST_KEY_REVISION.to_string());
+            .replace(MANIFEST_URL_MANIFESTREVISION_PLACEHOLDER, &ROOTFS_MANIFEST_REVISION.to_string());
 
         let manifest_data = if is_remote {
             let url = Url::from_str(&path).map_err(|err| ManifestFetchError::InvalidManifestURL {
