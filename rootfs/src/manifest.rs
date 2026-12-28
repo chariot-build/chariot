@@ -13,15 +13,16 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use url::Url;
 
-/// Describes the manifest version. If the manifest format changes
-/// in a backwards incompatible way, this version should be bumped.
-pub const ROOTFS_MANIFEST_VERSION: i64 = 7;
+/// Describes the manifest revision. If the manifest format changes
+/// in a backwards incompatible way, this revision should be bumped.
+pub const ROOTFS_MANIFEST_REVISION: i64 = 8;
 
 const MANIFEST_URL_VERSION_PLACEHOLDER: &str = "@VERSION@";
 const MANIFEST_URL_ARCH_PLACEHOLDER: &str = "@ARCH@";
+const MANIFEST_URL_MANIFESTREVISION_PLACEHOLDER: &str = "@MANIFESTREVISION@";
 pub const PLACEHOLDER_ROOT_PACKAGES: &str = "@ROOT_PACKAGES@";
 pub const PLACEHOLDER_PACKAGE: &str = "@PACKAGE@";
-const MANIFEST_KEY_VERSION: &str = "manifest_version";
+const MANIFEST_KEY_REVISION: &str = "manifest_revision";
 
 #[derive(Debug, Clone, PartialEq, Hash, Deserialize, Serialize)]
 pub struct ManifestFetchSpec {
@@ -84,14 +85,14 @@ pub enum ManifestFetchError {
     #[error("Manifest URL `{}` is invalid (no arch placeholder)", url)]
     InvalidManifestURLMissingArch { url: String },
 
-    #[error("Manifest is missing or has an invalid version")]
-    InvalidManifestVersion,
+    #[error("Manifest is missing or has an invalid revision")]
+    InvalidManifestRevision,
 
     #[error("Malformed rootfs manifest")]
     MalformedManifest(#[source] toml::de::Error),
 
-    #[error("Manifest version does not match current supported version, expected `{}`, got `{}`", expected, found)]
-    ManifestVersionMismatch { expected: i64, found: i64 },
+    #[error("Manifest revision does not match current supported revision, expected `{}`, got `{}`", expected, found)]
+    ManifestRevisionMismatch { expected: i64, found: i64 },
 
     #[error("Manifest hash does not match, expected `{}`, got `{}`", expected, found)]
     HashMismatch { expected: String, found: String },
@@ -134,7 +135,8 @@ impl Manifest {
         let path = spec
             .url
             .replace(MANIFEST_URL_VERSION_PLACEHOLDER, &spec.version)
-            .replace(MANIFEST_URL_ARCH_PLACEHOLDER, std::env::consts::ARCH);
+            .replace(MANIFEST_URL_ARCH_PLACEHOLDER, std::env::consts::ARCH)
+            .replace(MANIFEST_URL_MANIFESTREVISION_PLACEHOLDER, &MANIFEST_KEY_REVISION.to_string());
 
         let manifest_data = if is_remote {
             let url = Url::from_str(&path).map_err(|err| ManifestFetchError::InvalidManifestURL {
@@ -150,15 +152,15 @@ impl Manifest {
 
         let manifest_table = manifest_data.parse::<toml::Table>().map_err(ManifestFetchError::MalformedManifest)?;
 
-        let manifest_version = match manifest_table.get(MANIFEST_KEY_VERSION).and_then(|err| err.as_integer()) {
-            None => return Err(ManifestFetchError::InvalidManifestVersion),
+        let manifest_revision = match manifest_table.get(MANIFEST_KEY_REVISION).and_then(|err| err.as_integer()) {
+            None => return Err(ManifestFetchError::InvalidManifestRevision),
             Some(version) => version,
         };
 
-        if ROOTFS_MANIFEST_VERSION != manifest_version {
-            return Err(ManifestFetchError::ManifestVersionMismatch {
-                expected: ROOTFS_MANIFEST_VERSION,
-                found: manifest_version,
+        if ROOTFS_MANIFEST_REVISION != manifest_revision {
+            return Err(ManifestFetchError::ManifestRevisionMismatch {
+                expected: ROOTFS_MANIFEST_REVISION,
+                found: manifest_revision,
             });
         }
 

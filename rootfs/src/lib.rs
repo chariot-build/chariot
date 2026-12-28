@@ -34,7 +34,7 @@ mod manifest;
 mod pkgset;
 mod record;
 
-pub const DEFAULT_MANIFESTS_URL: &str = "https://cdn.chariot-build.dev/manifests/@ARCH@/@VERSION@.toml";
+pub const DEFAULT_MANIFESTS_URL: &str = "https://cdn.chariot-build.dev/manifests/@MANIFESTREVISION@/@ARCH@/@VERSION@.toml";
 
 const ROOT_UID: u32 = 0;
 const ROOT_GID: u32 = 0;
